@@ -725,8 +725,12 @@ static __global__ void mul_mat_vec_ptq1_0_ks(
                 const int r = min(g + G*(j + i), nr - 1); // clamp the tail, that result is not stored
 #pragma unroll
                 for (int m = 0; m < NM; ++m) {
-                    const uint32_t * p = (const uint32_t *) ((const block_ptq1_0 *) (m == 0 ? vx : fusion.gate) +
-                                                             (int64_t) (row0 + r)*stride_row_x + kb);
+                    // Avoid a CUDA 11.4 compiler crash on the restricted pointer conditional.
+                    const block_ptq1_0 * weights = (const block_ptq1_0 *) vx;
+                    if (m != 0) {
+                        weights = (const block_ptq1_0 *) fusion.gate;
+                    }
+                    const uint32_t * p = (const uint32_t *) (weights + (int64_t) (row0 + r)*stride_row_x + kb);
 #pragma unroll
                     for (int k = 0; k < 7; ++k) {
                         w[i*NM + m][k] = p[k];

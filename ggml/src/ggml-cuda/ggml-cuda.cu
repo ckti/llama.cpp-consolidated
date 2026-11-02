@@ -2657,6 +2657,24 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
     const int64_t r2 = ne12/ne02;
     const int64_t r3 = ne13/ne03;
 
+    if constexpr (compute_type == GGML_TYPE_F32) {
+        if (cc < GGML_CUDA_CC_MAXWELL && (ne12 != 1 || ne13 != 1)) {
+            for (int64_t i13 = 0; i13 < ne13; ++i13) {
+                for (int64_t i12 = 0; i12 < ne12; ++i12) {
+                    const int64_t i03 = i13/r3;
+                    const int64_t i02 = i12/r2;
+                    CUBLAS_CHECK(
+                        cublasSgemm(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+                                ne01, ne11, ne10,
+                                (const float *) alpha, src0_ptr + i02*s02 + i03*s03, s01,
+                                                       src1_ptr + i12*s12 + i13*s13, s11,
+                                (const float *) beta,  (float *) (dst_ptr + i12*nbd2 + i13*nbd3), ldc));
+                }
+            }
+            return;
+        }
+    }
+
     // Theoretically cublasGemmStridedBatchedEx would always work, even for a single matrix.
     // However, for some old NVIDIA and AMD GPUs the strided/Ex GEMM is much slower,
     //     probably because the internal kernel selection logic is suboptimal.
