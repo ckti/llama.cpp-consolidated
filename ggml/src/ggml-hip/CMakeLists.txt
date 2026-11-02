@@ -62,8 +62,11 @@ list(APPEND GGML_HEADERS_ROCM "../../include/ggml-cuda.h")
 
 file(GLOB   GGML_SOURCES_ROCM "../ggml-cuda/*.cu")
 file(GLOB   SRCS "../ggml-cuda/template-instances/fattn-tile*.cu")
+# Exclude D>=576 tile kernels: exceed HIP local memory limit (67584 > 65536)
+list(FILTER SRCS EXCLUDE REGEX "dkq640")
 list(APPEND GGML_SOURCES_ROCM ${SRCS})
 file(GLOB   SRCS "../ggml-cuda/template-instances/fattn-mma*.cu")
+list(FILTER SRCS EXCLUDE REGEX "fattn-mma-turbo")
 # Native q4_0/q8_0 K/V MMA instances are NVIDIA-only (ggml_cuda_fattn_mma_kv_native_supported).
 list(FILTER SRCS EXCLUDE REGEX "fattn-mma-f16-instance-q[48]_0-")
 list(APPEND GGML_SOURCES_ROCM ${SRCS})
@@ -74,6 +77,16 @@ list(APPEND GGML_SOURCES_ROCM ${SRCS})
 
 ggml_cuda_fattn_vec_instances(${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda SRCS)
 list(APPEND GGML_SOURCES_ROCM ${SRCS})
+
+file(GLOB SRCS "../ggml-cuda/template-instances/fattn-vec-instance-*turbo*.cu")
+list(APPEND GGML_SOURCES_ROCM ${SRCS})
+foreach (SRC IN LISTS SRCS)
+    get_filename_component(NAME ${SRC} NAME_WE)
+    string(REPLACE "fattn-vec-instance-" "" NAME ${NAME})
+    string(REPLACE "-" "_" NAME ${NAME})
+    string(TOUPPER "${NAME}" NAME)
+    add_compile_definitions(GGML_CUDA_FA_${NAME}=1)
+endforeach()
 
 ggml_add_backend_library(ggml-hip
                          ${GGML_HEADERS_ROCM}

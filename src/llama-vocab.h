@@ -74,6 +74,7 @@ enum llama_vocab_pre_type {
     LLAMA_VOCAB_PRE_TYPE_DOMYN_SMALL       = 63,
     LLAMA_VOCAB_PRE_TYPE_NEMOTRON_3_5_EMBD = 64,
     LLAMA_VOCAB_PRE_TYPE_SOPRANO           = 65,
+    LLAMA_VOCAB_PRE_TYPE_TEKKEN_NUM3       = 66,
 };
 
 // HF Metaspace pre-tokenizer prepend_scheme
@@ -169,6 +170,7 @@ struct llama_vocab {
     const normalizer_options & get_normalizer_opts() const;
 
     const std::vector<llama_token> & get_suppress_tokens() const;
+
 
     int max_token_len() const;
 

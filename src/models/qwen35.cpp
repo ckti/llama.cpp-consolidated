@@ -823,11 +823,11 @@ llama_model_qwen35::graph_mtp::graph_mtp(const llama_model & model, const llm_gr
                 ext_factor, attn_factor, beta_fast, beta_slow);
 
         // the store half of build_attn(): same optional cache rotations, same expand order (v, k, then the copies)
-        if (inp_attn->self_k_rot) {
-            Kcur = llama_mul_mat_hadamard(ctx0, Kcur, inp_attn->self_k_rot);
+        if (inp_attn->self_k_rot[il]) {
+            Kcur = llama_mul_mat_hadamard(ctx0, Kcur, inp_attn->self_k_rot[il]);
         }
-        if (inp_attn->self_v_rot) {
-            Vcur = llama_mul_mat_hadamard(ctx0, Vcur, inp_attn->self_v_rot);
+        if (inp_attn->self_v_rot[il]) {
+            Vcur = llama_mul_mat_hadamard(ctx0, Vcur, inp_attn->self_v_rot[il]);
         }
         ggml_build_forward_expand(gf, Vcur);
         ggml_build_forward_expand(gf, Kcur);
@@ -1210,12 +1210,12 @@ void llama_model_qwen35::graph_mtp::build_chain(const llama_model & model) {
                 ext_factor, attn_factor, beta_fast, beta_slow);
 
         // build_attn() for this step's rows: same rotations, same expand order, store, then attend
-        if (inp_attn->self_k_rot) {
-            Qcur = llama_mul_mat_hadamard(ctx0, Qcur, inp_attn->self_k_rot);
-            Kcur = llama_mul_mat_hadamard(ctx0, Kcur, inp_attn->self_k_rot);
+        if (inp_attn->self_k_rot[il]) {
+            Qcur = llama_mul_mat_hadamard(ctx0, Qcur, inp_attn->self_k_rot[il]);
+            Kcur = llama_mul_mat_hadamard(ctx0, Kcur, inp_attn->self_k_rot[il]);
         }
-        if (inp_attn->self_v_rot) {
-            Vcur = llama_mul_mat_hadamard(ctx0, Vcur, inp_attn->self_v_rot);
+        if (inp_attn->self_v_rot[il]) {
+            Vcur = llama_mul_mat_hadamard(ctx0, Vcur, inp_attn->self_v_rot[il]);
         }
         ggml_build_forward_expand(gf, Qcur);
         ggml_build_forward_expand(gf, Vcur);
@@ -1227,8 +1227,8 @@ void llama_model_qwen35::graph_mtp::build_chain(const llama_model & model) {
         cur = build_attn_mha(Qcur, kvc->get_k_n(ctx0, il, n_kv_s), kvc->get_v_n(ctx0, il, n_kv_s), nullptr, kq_mask,
                 nullptr, nullptr, 0, kq_scale, il);
         cb(cur, "kqv_out", il);
-        if (inp_attn->self_v_rot) {
-            cur = llama_mul_mat_hadamard(ctx0, cur, inp_attn->self_v_rot);
+        if (inp_attn->self_v_rot[il]) {
+            cur = llama_mul_mat_hadamard(ctx0, cur, inp_attn->self_v_rot[il]);
         }
         cb(cur, "mtp_attn_pregate", il);
 

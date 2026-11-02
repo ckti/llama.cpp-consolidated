@@ -25,6 +25,8 @@ struct llama_cparams {
 
     // ARC-LAB: > 0: the next DECODER_MTP graph drafts this many tokens in one graph (llama_set_mtp_chain)
     uint32_t mtp_chain_n = 0;
+    enum llama_moe_cache_mode moe_cache_mode;
+    size_t moe_cache_budget_mib;
 
     float rope_freq_base;
     float rope_freq_scale;
@@ -54,11 +56,11 @@ struct llama_cparams {
     bool offload_kqv;
     bool flash_attn;
     bool auto_fa;
+    bool fused_lid;          // use fused lightning indexer
+    bool auto_flid;
     bool fused_gdn_ar;       // use fused gated delta net (autoregressive)
     bool fused_gdn_ch;       // use fused gated delta net (chunked)
     bool auto_fgdn;
-    bool fused_lid;          // use fused lightning indexer
-    bool auto_flid;
     bool fused_dsv4_hc_pre;
     bool fused_dsv4_hc_comb;
     bool fused_dsv4_hc_post;
@@ -73,6 +75,8 @@ struct llama_cparams {
     bool training;           // set by llama_opt_init()
 
     size_t moe_cache_size;
+
+    uint32_t kv_stream_arena_mib;
 
     std::vector<bool> embeddings_layer_inp; // [n_layer()] extract input embeddings for layer
 

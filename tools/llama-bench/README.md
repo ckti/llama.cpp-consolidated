@@ -34,6 +34,7 @@ options:
   -v, --verbose                             verbose output
   --progress                                print test progress indicators
   --no-warmup                               skip warmup runs before benchmarking
+  --n-gen-warmup <n>                       generation tokens to run before timing (default: 1)
   -fitt, --fit-target <MiB>                 fit model to device memory with this margin per device in MiB (default: off)
   -fitc, --fit-ctx <n>                      minimum ctx size for --fit-target (default: 0)
   -rpc, --rpc <rpc_servers>                 register RPC devices (comma separated)
@@ -48,6 +49,8 @@ test parameters:
                                             (default: unused)
   -hft, --hf-token <token>                  Hugging Face access token
                                             (default: value from HF_TOKEN environment variable)
+  --offline                                 use cached model files and disable network access
+                                            (default: disabled)
   -p, --n-prompt <n>                        (default: 512)
   -n, --n-gen <n>                           (default: 128)
   -pg <pp,tg>                               (default: )
@@ -62,6 +65,9 @@ test parameters:
   --poll <0...100>                          (default: 50)
   -ngl, --n-gpu-layers <n>                  (default: -1)
   -ncmoe, --n-cpu-moe <n>                   (default: 0)
+  --moe-cache <auto|on|off|0|MiB>           (default: auto)
+  --repack <auto|on|off>                    weight repacking policy (default: auto)
+  -nr, --no-repack                          equivalent to --repack off
   -sm, --split-mode <none|layer|row|tensor> (default: layer)
   -mg, --main-gpu <i>                       (default: 0)
   -nkvo, --no-kv-offload <0|1>              (default: 0)
@@ -89,11 +95,17 @@ llama-bench can perform three types of tests:
 - Text generation (tg): generating a sequence of tokens (`-n`)
 - Prompt processing + text generation (pg): processing a prompt followed by generating a sequence of tokens (`-pg`)
 
-With the exception of `-r`, `-o` and `-v`, all options can be specified multiple times to run multiple tests. Each pp and tg test is run with all combinations of the specified options. To specify multiple values for an option, the values can be separated by commas (e.g. `-n 16,32`), or the option can be specified multiple times (e.g. `-n 16 -n 32`).
+List-valued options can be specified multiple times to run multiple tests. Each pp and tg test is run with all combinations of those options. Multiple values can be separated by commas (e.g. `-n 16,32`), or the option can be specified multiple times (e.g. `-n 16 -n 32`). Scalar options such as `-r`, `-o`, `-v`, `--n-gen-warmup`, and `--repack` apply to all generated tests.
 
 Each test is repeated the number of times given by `-r`, and the results are averaged. The results are given in average tokens per second (t/s) and standard deviation. Some output formats (e.g. json) also include the individual results of each repetition.
 
 Using the `-d <n>` option, each test can be run at a specified context depth, prefilling the KV cache with `<n>` tokens.
+
+`--n-gen-warmup <n>` controls how many generation tokens run before timing. This is useful when a benchmark needs to populate persistent runtime state such as the MoE expert cache. `--moe-cache off` provides a hard-disabled baseline. `auto` preserves repacking and may remain dormant, while `on` and a positive per-device MiB budget use canonical CPU weights and disable repacking. `--repack on` is rejected for those modes. Use `--repack off` for a matched canonical-weight baseline, for example `--moe-cache off,4096 --repack off`.
+
+Prompt and generation inputs use deterministic synthetic token traces. Every cache or repack arm receives the same trace for a given repetition, so matched A/B tests do not measure different expert-routing inputs. The generation warmup uses a separate fixed trace and is excluded from the timed region.
+
+llama-bench sets `GGML_CUDA_MOE_CACHE`, `GGML_CUDA_MOE_CACHE_MODE`, and `GGML_CUDA_MOE_CACHE_BUDGET_MB` for each test instance. Do not use those raw variables to select benchmark arms; use `--moe-cache` or `LLAMA_ARG_MOE_CACHE`. Other cache tuning variables, such as the reserve and admission settings, are not replaced.
 
 For a description of the other options, see the [completion example](../completion/README.md).
 
@@ -203,6 +215,17 @@ $ ./llama-bench -o md
 | ------------------------------ | ---------: | ---------: | ---------- | --: | ---------- | ---------------: |
 | llama 7B mostly Q4_0           |   3.56 GiB |     6.74 B | CUDA       |  -1 | pp 512     |  2368.80 ± 93.24 |
 | llama 7B mostly Q4_0           |   3.56 GiB |     6.74 B | CUDA       |  -1 | tg 128     |    131.42 ± 0.59 |
+
+The CSV, JSON, JSONL, and SQL printers use the same runtime-generated schema. In addition to model, hardware, test-shape, and timing data, the schema includes these configuration fields:
+
+| field | type | meaning |
+| ----- | ---- | ------- |
+| `load_mode` | string | effective model load mode, such as `mmap`, `mlock`, or `dio` |
+| `moe_cache` | string | selected cache policy: `auto`, `on`, `off`, or a per-device MiB budget |
+| `repack` | boolean | whether the loader allows extra buffer types used for weight repacking after cache compatibility rules |
+| `n_gen_warmup` | integer | effective number of untimed generation warmup tokens |
+
+`moe_cache` records the requested policy, not proof that a cache pool engaged. `repack` records loader policy, not proof that every eligible tensor was repacked. The full field list is emitted by the selected formatter, which avoids copying a version-specific schema into this document.
 
 ### CSV
 
@@ -334,7 +357,7 @@ $ ./llama-bench -o jsonl
 
 ### SQL
 
-SQL output is suitable for importing into a SQLite database. The output can be piped into the `sqlite3` command line tool to add the results to a database.
+SQL output creates a `llama_bench` table from the current runtime schema and emits one `INSERT` statement per result. It can be piped directly into SQLite:
 
 ```sh
 $ ./llama-bench -o sql

@@ -22,7 +22,6 @@
 // TODO: replace with #include "llama-ext.h" in the future
 #include "../src/llama-arch.h"
 #include "../src/llama-kv-cache.h"
-#include "../src/llama-model-saver.h"
 
 #include <cmath>
 #include <cstdio>
@@ -58,22 +57,23 @@ static void set_tensor_data(struct ggml_tensor * tensor, void * userdata) {
 // generic per-arch metadata builder, dropping everything that only applies to other archs)
 static gguf_context_ptr build_llama_gguf_ctx() {
     gguf_context_ptr ret(gguf_init_empty());
-    llama_model_saver ms(LLM_ARCH_LLAMA, ret.get());
+    const LLM_KV kv(LLM_ARCH_LLAMA);
 
     const uint32_t n_embd_head = k_n_embd / k_n_head;
 
-    ms.add_kv(LLM_KV_GENERAL_ARCHITECTURE,      llm_arch_name(LLM_ARCH_LLAMA));
-    ms.add_kv(LLM_KV_VOCAB_SIZE,                k_n_vocab);
-    ms.add_kv(LLM_KV_CONTEXT_LENGTH,            k_n_ctx);
-    ms.add_kv(LLM_KV_EMBEDDING_LENGTH,          k_n_embd);
-    ms.add_kv(LLM_KV_BLOCK_COUNT,               k_n_layer);
-    ms.add_kv(LLM_KV_FEED_FORWARD_LENGTH,       k_n_ff);
-    ms.add_kv(LLM_KV_USE_PARALLEL_RESIDUAL,     false);
-    ms.add_kv(LLM_KV_ATTENTION_HEAD_COUNT,      k_n_head);
-    ms.add_kv(LLM_KV_ATTENTION_HEAD_COUNT_KV,   k_n_head);
-    ms.add_kv(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, 1e-5f);
-    ms.add_kv(LLM_KV_ROPE_DIMENSION_SECTIONS, std::vector<uint32_t>({n_embd_head/4, n_embd_head/4, n_embd_head/4, n_embd_head/4}));
-    ms.add_kv(LLM_KV_TOKENIZER_MODEL,           "no_vocab");
+    gguf_set_val_str(ret.get(), kv(LLM_KV_GENERAL_ARCHITECTURE).c_str(), llm_arch_name(LLM_ARCH_LLAMA));
+    gguf_set_val_u32(ret.get(), kv(LLM_KV_VOCAB_SIZE).c_str(), k_n_vocab);
+    gguf_set_val_u32(ret.get(), kv(LLM_KV_CONTEXT_LENGTH).c_str(), k_n_ctx);
+    gguf_set_val_u32(ret.get(), kv(LLM_KV_EMBEDDING_LENGTH).c_str(), k_n_embd);
+    gguf_set_val_u32(ret.get(), kv(LLM_KV_BLOCK_COUNT).c_str(), k_n_layer);
+    gguf_set_val_u32(ret.get(), kv(LLM_KV_FEED_FORWARD_LENGTH).c_str(), k_n_ff);
+    gguf_set_val_bool(ret.get(), kv(LLM_KV_USE_PARALLEL_RESIDUAL).c_str(), false);
+    gguf_set_val_u32(ret.get(), kv(LLM_KV_ATTENTION_HEAD_COUNT).c_str(), k_n_head);
+    gguf_set_val_u32(ret.get(), kv(LLM_KV_ATTENTION_HEAD_COUNT_KV).c_str(), k_n_head);
+    gguf_set_val_f32(ret.get(), kv(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS).c_str(), 1e-5f);
+    const uint32_t sections[] = {n_embd_head/4, n_embd_head/4, n_embd_head/4, n_embd_head/4};
+    gguf_set_arr_data(ret.get(), kv(LLM_KV_ROPE_DIMENSION_SECTIONS).c_str(), GGUF_TYPE_UINT32, sections, 4);
+    gguf_set_val_str(ret.get(), kv(LLM_KV_TOKENIZER_MODEL).c_str(), "no_vocab");
 
     return ret;
 }

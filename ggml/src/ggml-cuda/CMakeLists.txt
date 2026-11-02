@@ -118,6 +118,7 @@ if (CUDAToolkit_FOUND)
     file(GLOB   SRCS "template-instances/fattn-tile*.cu")
     list(APPEND GGML_SOURCES_CUDA ${SRCS})
     file(GLOB   SRCS "template-instances/fattn-mma*.cu")
+    list(FILTER SRCS EXCLUDE REGEX "fattn-mma-turbo")
     list(APPEND GGML_SOURCES_CUDA ${SRCS})
     file(GLOB   SRCS "template-instances/mmq*.cu")
     list(APPEND GGML_SOURCES_CUDA ${SRCS})
@@ -126,6 +127,16 @@ if (CUDAToolkit_FOUND)
 
     ggml_cuda_fattn_vec_instances(${CMAKE_CURRENT_SOURCE_DIR} SRCS)
     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+
+    file(GLOB SRCS "template-instances/fattn-vec-instance-*turbo*.cu")
+    list(APPEND GGML_SOURCES_CUDA ${SRCS})
+    foreach (SRC IN LISTS SRCS)
+        get_filename_component(NAME ${SRC} NAME_WE)
+        string(REPLACE "fattn-vec-instance-" "" NAME ${NAME})
+        string(REPLACE "-" "_" NAME ${NAME})
+        string(TOUPPER "${NAME}" NAME)
+        add_compile_definitions(GGML_CUDA_FA_${NAME}=1)
+    endforeach()
 
     ggml_add_backend_library(ggml-cuda
                              ${GGML_HEADERS_CUDA}
@@ -218,7 +229,8 @@ if (CUDAToolkit_FOUND)
         # - speed (nvcc's default)
         # - balance
         # - size
-        list(APPEND CUDA_FLAGS -compress-mode=${GGML_CUDA_COMPRESSION_MODE})
+        # Disabled: -compress-mode causes issues with GCC 12 host compiler
+        # list(APPEND CUDA_FLAGS -compress-mode=${GGML_CUDA_COMPRESSION_MODE})
     endif()
 
     if (GGML_FATAL_WARNINGS)

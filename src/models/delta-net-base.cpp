@@ -398,7 +398,7 @@ std::pair<ggml_tensor *, ggml_tensor *> llm_build_delta_net_base::build_delta_ne
     // K=1: output carries the final state only. state s is 4D [S_v, S_v, H_v, n_seqs].
     const bool raw = gdn_raw_beta && gdn_raw_alpha && gdn_raw_dt_bias && gdn_raw_a;
 
-    ggml_tensor * result = ggml_gated_delta_net(ctx0, q, k, v, raw ? gdn_raw_alpha : g, raw ? gdn_raw_beta : b, s, /*K=*/1);
+    ggml_tensor * result = ggml_gated_delta_net(ctx0, q, k, v, raw ? gdn_raw_alpha : g, raw ? gdn_raw_beta : b, s, /*K=*/1, 0);
     if (raw) {
         ggml_gated_delta_net_set_raw_gates(result, gdn_raw_dt_bias, gdn_raw_a);
     }
@@ -623,7 +623,7 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn(
         gdn_out = ggml_gated_delta_net_rows(ctx0, q, k, v, gg, bb, s, state_rows, (int) K);
     } else {
         // state s is 4D [S_v, S_v, H_v, n_seqs]; K snapshot slots are written into the output.
-        gdn_out = ggml_gated_delta_net(ctx0, q, k, v, gg, bb, s, K);
+        gdn_out = ggml_gated_delta_net(ctx0, q, k, v, gg, bb, s, K, 0);
     }
     if (raw) {
         ggml_gated_delta_net_set_raw_gates(gdn_out, gdn_raw_dt_bias, gdn_raw_a);
