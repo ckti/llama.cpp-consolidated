@@ -174,7 +174,7 @@ static __global__ void flash_attn_ext_vec(
     constexpr int n_centroids_lut = !turbo_lut_active ? 0 :
                                     (type_K == GGML_TYPE_TURBO3_0) ? 8 : 4;
     constexpr int lut_stride = n_centroids_lut > 0 ? n_centroids_lut + 1 : 1;
-    __shared__ half turbo_lut[n_centroids_lut > 0 ? D : 1][lut_stride];
+    [[maybe_unused]] __shared__ half turbo_lut[n_centroids_lut > 0 ? D : 1][lut_stride];
 
     // turbo5/turbo6 V: the 32/64-entry centroid table lives in __constant__ memory, which
     // serializes a warp's lookups over every distinct index (up to 32-way). Stage it in shared
@@ -190,6 +190,7 @@ static __global__ void flash_attn_ext_vec(
     // At long context, most V positions contribute < 1e-6 to the output — skipping
     // their dequant saves significant compute (especially for quantized V types).
     constexpr float sparse_v_threshold_f = 1e-6f;
+    GGML_UNUSED(sparse_v_threshold_f);
 #ifdef V_DOT2_F32_F16_AVAILABLE
     const     half  sparse_v_threshold_h = __float2half(sparse_v_threshold_f);
 #endif
