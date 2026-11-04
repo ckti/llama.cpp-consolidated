@@ -72,7 +72,7 @@ in a default build:
 - `turbo6` K with `turbo5` V
 - `q8_0` K with `turbo5` or `turbo6` V (the auto-asymmetric result)
 
-`-DGGML_CUDA_FA_ALL_QUANTS=ON` adds the remaining pairs with `f16`, `q8_0`,
+`-DGGML_CUDA_FA_QUANTS=all` adds the remaining pairs with `f16`, `q8_0`,
 `turbo2`, `turbo3` and `turbo4`. The fused GQA-packed MMA kernel, which is the fast
 path for long contexts, additionally covers `turbo5`/`turbo5`, `turbo6`/`turbo6`,
 `turbo5`/`turbo3`, `turbo6`/`turbo3` (head dims 128 and 256) and `turbo5`/`turbo4`,

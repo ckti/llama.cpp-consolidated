@@ -516,7 +516,7 @@ llama_kv_cache::llama_kv_cache(
                     // The F16 fallback dequantizes every streamed page on every ubatch, so its
                     // cost grows with context rather than being a fixed factor: measured 8x
                     // slower prefill than direct attention at 40K tokens on one RTX 5090. It is
-                    // selected silently by a build without GGML_CUDA_FA_ALL_QUANTS, which is the
+                    // selected silently by a build without GGML_CUDA_FA_QUANTS=all, which is the
                     // default, so say so once instead of letting it look like the feature itself
                     // is this slow.
                     if (type_pair_direct_fn != nullptr && !type_pair_direct_fn(type_k, type_v) &&
@@ -525,7 +525,7 @@ llama_kv_cache::llama_kv_cache(
                         LLAMA_LOG_WARN(
                             "%s: block KV streaming: K %s / V %s has no native streamed attention "
                             "kernel in this build, falling back to F16 dequantization per page. "
-                            "Rebuild with -DGGML_CUDA_FA_ALL_QUANTS=ON for full prefill speed "
+                            "Rebuild with -DGGML_CUDA_FA_QUANTS=all for full prefill speed "
                             "(see docs/kv-stream.md).\n",
                             __func__, ggml_type_name(type_k), ggml_type_name(type_v));
                     }

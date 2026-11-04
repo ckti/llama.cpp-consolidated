@@ -798,7 +798,7 @@ static __global__ void kv_stream_normalize_chunk_results(
     dst[row*D + tid] = denom > 0.0f ? accumulator[row*D + tid]/denom : 0.0f;
 }
 
-#ifdef GGML_CUDA_FA_ALL_QUANTS
+#if GGML_CUDA_FA_QUANTS_ALL
 using kv_stream_native_partial_fn = void (*)(
     ggml_backend_cuda_context &, ggml_tensor *, float *, float2 *, int);
 
@@ -907,7 +907,7 @@ static kv_stream_native_partial_fn kv_stream_resolve_native_partial(
     }
 #undef KV_STREAM_NATIVE_K_CASE
 }
-#endif // GGML_CUDA_FA_ALL_QUANTS
+#endif // GGML_CUDA_FA_QUANTS_ALL
 
 } // namespace
 
@@ -1069,7 +1069,7 @@ ggml_backend_cuda_kv_stream_get_type_capabilities(ggml_type type) {
     return result;
 }
 
-#ifdef GGML_CUDA_FA_ALL_QUANTS
+#if GGML_CUDA_FA_QUANTS_ALL
 // The original direct_attention type set (F16/BF16/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0)
 // is a fully-connected cross product - every pair among them has a native
 // kernel instantiated. TurboQuant breaks that assumption: turbo only pairs
@@ -1093,18 +1093,18 @@ static bool kv_stream_direct_attention_pair_supported(ggml_type type_k, ggml_typ
     };
     return turbo_compatible(type_k) && turbo_compatible(type_v);
 }
-#endif // GGML_CUDA_FA_ALL_QUANTS
+#endif // GGML_CUDA_FA_QUANTS_ALL
 
 ggml_backend_cuda_kv_stream_attention_mode
 ggml_backend_cuda_kv_stream_get_attention_mode(ggml_type type_k, ggml_type type_v) {
     const auto capabilities_k = ggml_backend_cuda_kv_stream_get_type_capabilities(type_k);
     const auto capabilities_v = ggml_backend_cuda_kv_stream_get_type_capabilities(type_v);
-#ifdef GGML_CUDA_FA_ALL_QUANTS
+#if GGML_CUDA_FA_QUANTS_ALL
     if (capabilities_k.direct_attention && capabilities_v.direct_attention &&
             kv_stream_direct_attention_pair_supported(type_k, type_v)) {
         return GGML_BACKEND_CUDA_KV_STREAM_ATTENTION_DIRECT;
     }
-#endif // GGML_CUDA_FA_ALL_QUANTS
+#endif // GGML_CUDA_FA_QUANTS_ALL
     if (capabilities_k.storage && capabilities_v.storage &&
             capabilities_k.online_write && capabilities_v.online_write &&
             capabilities_k.decode_f16 && capabilities_v.decode_f16 &&
@@ -1806,13 +1806,13 @@ void ggml_cuda_flash_attn_ext_streamed(
         ggml_backend_cuda_kv_stream_get_attention_mode(K->type, V->type);
     const bool convert_to_f16 =
         attention_mode == GGML_BACKEND_CUDA_KV_STREAM_ATTENTION_F16;
-#ifdef GGML_CUDA_FA_ALL_QUANTS
+#if GGML_CUDA_FA_QUANTS_ALL
     const kv_stream_native_partial_fn native_partial =
         attention_mode == GGML_BACKEND_CUDA_KV_STREAM_ATTENTION_DIRECT ?
             kv_stream_resolve_native_partial(K->type, V->type) : nullptr;
     GGML_ASSERT(attention_mode != GGML_BACKEND_CUDA_KV_STREAM_ATTENTION_DIRECT ||
         native_partial != nullptr);
-#endif // GGML_CUDA_FA_ALL_QUANTS
+#endif // GGML_CUDA_FA_QUANTS_ALL
     const to_fp16_cuda_t converter_k = convert_to_f16 && K->type != GGML_TYPE_F16 ?
         ggml_get_to_fp16_cuda(K->type) : nullptr;
     const to_fp16_cuda_t converter_v = convert_to_f16 && V->type != GGML_TYPE_F16 ?
@@ -1967,10 +1967,7 @@ void ggml_cuda_flash_attn_ext_streamed(
     const bool turbo_fast = convert_to_f16 && turbo_native_supported &&
         (streamed_chunks.empty() || nchunks == 1);
     const bool effective_convert = convert_to_f16 && !turbo_fast;
-    // MMA reads staged pages directly: native quantized/turbo tiles in native
-    // mode, F16-converted tiles in F16 mode. So type is not a gate. Width is:
-    // MMA partial pins parallel_blocks to 1, so narrow decode queries stay on
-    // vec partial.
+    // Streamed MMA prefill is disabled in this consolidated build.
     const bool use_mma_prefill = false;
     const int partial_count = use_mma_prefill ? 1 : kv_stream_parts_per_chunk();
     GGML_ASSERT(partial_count > 0 && partial_count <= KV_STREAM_MAX_PARTS_PER_CHUNK);
@@ -2369,12 +2366,12 @@ void ggml_cuda_flash_attn_ext_streamed(
                         KV_STREAM_HEAD_DIM, GGML_TYPE_F16, GGML_TYPE_F16>(
                             ctx, &query_dst, parts.ptr, meta.ptr, partial_count);
                 } else {
-#ifdef GGML_CUDA_FA_ALL_QUANTS
+#if GGML_CUDA_FA_QUANTS_ALL
                     GGML_ASSERT(native_partial != nullptr);
                     native_partial(ctx, &query_dst, parts.ptr, meta.ptr, partial_count);
 #else
-                    GGML_ABORT("native quantized KV streaming requires GGML_CUDA_FA_ALL_QUANTS");
-#endif // GGML_CUDA_FA_ALL_QUANTS
+                    GGML_ABORT("native quantized KV streaming requires GGML_CUDA_FA_QUANTS=all");
+#endif // GGML_CUDA_FA_QUANTS_ALL
                 }
             }
 
@@ -3294,7 +3291,7 @@ static bool ggml_cuda_fattn_turbo56_pair_supported(ggml_type k, ggml_type v) {
     if (!is_turbo56(k) && !is_turbo56(v)) {
         return true;
     }
-#ifdef GGML_CUDA_FA_ALL_QUANTS
+#if GGML_CUDA_FA_QUANTS_ALL
     auto is_pair_type = [&](ggml_type t) {
         return is_turbo56(t) || t == GGML_TYPE_TURBO2_0 || t == GGML_TYPE_TURBO3_0 || t == GGML_TYPE_TURBO4_0 ||
                t == GGML_TYPE_Q8_0 || t == GGML_TYPE_F16;
@@ -3306,7 +3303,7 @@ static bool ggml_cuda_fattn_turbo56_pair_supported(ggml_type k, ggml_type v) {
                (k == GGML_TYPE_TURBO6_0 && v == GGML_TYPE_TURBO5_0);
     }
     return k == GGML_TYPE_Q8_0;
-#endif // GGML_CUDA_FA_ALL_QUANTS
+#endif // GGML_CUDA_FA_QUANTS_ALL
 }
 
 static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const ggml_tensor * dst) {
@@ -3400,7 +3397,7 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
             return BEST_FATTN_KERNEL_NONE;
     }
 
-#ifndef GGML_CUDA_FA_ALL_QUANTS
+#if !GGML_CUDA_FA_QUANTS_ALL
     if (K->type != V->type) {
         // Allow mixed KV types for combinations that have FA template instances compiled in:
         // - turbo2/3/4 + q8_0 (turbo cache work)
@@ -3420,7 +3417,7 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
             return BEST_FATTN_KERNEL_NONE;
         }
     }
-#endif // GGML_CUDA_FA_ALL_QUANTS
+#endif // !GGML_CUDA_FA_QUANTS_ALL
 
     if (!ggml_cuda_fattn_kv_type_supported(K->type) || !ggml_cuda_fattn_kv_type_supported(V->type)) {
         return BEST_FATTN_KERNEL_NONE;

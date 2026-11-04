@@ -25,12 +25,9 @@ size_t align_up(size_t value, size_t alignment) {
     return (value + alignment - 1)/alignment*alignment;
 }
 
-// GGML_CUDA_FA_ALL_QUANTS is a private compile definition of the ggml-cuda
-// target - it isn't propagated to this test executable, so a preprocessor
-// #ifdef here would reflect nothing about how the linked libggml-cuda was
-// actually built. Query it the same way ggml_backend_get_version_string's
-// caller would: through the backend's runtime feature list.
-bool backend_has_fa_all_quants(ggml_backend_t backend) {
+// GGML_CUDA_FA_QUANTS is private to the ggml-cuda target.
+// Query the linked backend's runtime feature list instead of this test executable's definitions.
+bool backend_has_fa_quants_all(ggml_backend_t backend) {
     ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(backend));
     auto get_features_fn = (ggml_backend_get_features_t) ggml_backend_reg_get_proc_address(
         reg, "ggml_backend_get_features");
@@ -38,7 +35,7 @@ bool backend_has_fa_all_quants(ggml_backend_t backend) {
         return false;
     }
     for (const ggml_backend_feature * f = get_features_fn(reg); f->name != nullptr; ++f) {
-        if (std::strcmp(f->name, "FA_ALL_QUANTS") == 0) {
+        if (std::strcmp(f->name, "FA_QUANTS") == 0 && std::strcmp(f->value, "all") == 0) {
             return true;
         }
     }
@@ -138,7 +135,7 @@ attention_inputs make_f16_reference(const attention_inputs & inputs, int64_t n_k
 }
 
 // Mirrors ggml_cuda_get_best_fattn_kernel's mixed-K/V-type allowlist for
-// plain (non-streamed) attention: without GGML_CUDA_FA_ALL_QUANTS, ordinary
+// plain (non-streamed) attention: without GGML_CUDA_FA_QUANTS=all, ordinary
 // CUDA flash attention refuses a mismatched pair unless both sides are in
 // {turbo2/3/4, q8_0, f16, bf16}. Most of this file's mechanics tests default
 // to (q8_0, q4_0) - a real KV pair for exercising the streaming/paging code,
@@ -154,15 +151,15 @@ bool backend_supports_plain_kv_pair(ggml_backend_t backend, ggml_type type_k, gg
     if (type_k == type_v) {
         return true;
     }
-    if (backend_has_fa_all_quants(backend)) {
+    if (backend_has_fa_quants_all(backend)) {
         return true;
     }
     const auto is_turbo56 = [](ggml_type t) {
         return t == GGML_TYPE_TURBO5_0 || t == GGML_TYPE_TURBO6_0;
     };
     // turbo5/turbo6 blocks hold 128 values, so only a subset of the mixed
-    // pairs gets vec instances without GGML_CUDA_FA_ALL_QUANTS. Mirrors
-    // ggml_cuda_fattn_turbo56_pair_supported's non-FA_ALL_QUANTS branch in
+    // pairs gets vec instances without GGML_CUDA_FA_QUANTS=all. Mirrors
+    // ggml_cuda_fattn_turbo56_pair_supported's limited-pair branch in
     // fattn.cu - the two must stay in sync or this helper would promise a
     // plain reference run for a pair the dispatch refuses.
     if (is_turbo56(type_k) || is_turbo56(type_v)) {
@@ -181,7 +178,7 @@ bool backend_supports_plain_kv_pair(ggml_backend_t backend, ggml_type type_k, gg
 }
 
 // Q8_0/Q4_0 (this file's default KV pair for exercising streaming mechanics)
-// resolves to ATTENTION_DIRECT under GGML_CUDA_FA_ALL_QUANTS (no conversion
+// resolves to ATTENTION_DIRECT under GGML_CUDA_FA_QUANTS=all (no conversion
 // workspace needed) but ATTENTION_F16 without it - which needs one, or
 // ggml_cuda_flash_attn_ext_streamed hits GGML_ASSERT(transfer_ring->
 // conversion_data != nullptr). Compute it from the real dispatch decision
@@ -263,7 +260,7 @@ std::vector<float> run_attention(
 
     ggml_tensor * out = ggml_flash_attn_ext(
         compute_ctx.get(), q, k, v, mask, 1.0f/std::sqrt(float(HEAD_DIM)), 0.0f, 0.0f);
-    ggml_flash_attn_ext_set_prec(out, GGML_PREC_F32);
+    ggml_prec_set_acc(out, GGML_PREC_F32);
     ggml_set_name(out, "streamed-attention-output");
 
     ggml_backend_buffer_ptr kv_buffer(
@@ -423,7 +420,7 @@ std::vector<float> run_attention_layers(
         current.out = ggml_flash_attn_ext(
             compute_ctx.get(), current.q, k, v, current.mask,
             1.0f/std::sqrt(float(HEAD_DIM)), 0.0f, 0.0f);
-        ggml_flash_attn_ext_set_prec(current.out, GGML_PREC_F32);
+        ggml_prec_set_acc(current.out, GGML_PREC_F32);
         tensors.push_back(current);
     }
 
@@ -505,7 +502,7 @@ std::vector<attention_inputs> reference_layers(
 
 // run_attention_layers hardcodes q8_0/q4_0 storage (its type_k/type_v
 // defaults) for every caller - see reference_inputs above for why that pair
-// needs an F16-domain reference without GGML_CUDA_FA_ALL_QUANTS.
+// needs an F16-domain reference without GGML_CUDA_FA_QUANTS=all.
 std::vector<float> run_attention_layers_reference(
         ggml_backend_t backend, const std::vector<attention_inputs> & layers,
         int64_t n_kv, int64_t n_batch, int repeats = 1, int64_t update_rows = 1,
@@ -590,7 +587,7 @@ int main() {
             return;
         }
 
-        if (!backend_has_fa_all_quants(backend.get())) {
+        if (!backend_has_fa_quants_all(backend.get())) {
             // This cross product (F16/BF16/Q4_0/Q4_1/Q5_0/Q5_1/Q8_0 x itself)
             // is upstream's "original direct_attention type set" - see
             // fattn.cu's ggml_cuda_get_best_fattn_kernel, whose mixed-K/V-type
@@ -601,7 +598,7 @@ int main() {
             // the picture, so this test cannot produce a reference result on
             // a default build. Not something the kv-stream feature itself
             // can fix or work around.
-            std::fprintf(stderr, "all native CUDA KV pairs: SKIP (requires GGML_CUDA_FA_ALL_QUANTS)\n");
+            std::fprintf(stderr, "all native CUDA KV pairs: SKIP (requires GGML_CUDA_FA_QUANTS=all)\n");
             return;
         }
 
@@ -683,14 +680,14 @@ int main() {
             return;
         }
 
-        // Without GGML_CUDA_FA_ALL_QUANTS, direct_attention kernels aren't
+        // Without GGML_CUDA_FA_QUANTS=all, direct_attention kernels aren't
         // instantiated at all (see fattn.cu's
         // ggml_backend_cuda_kv_stream_get_attention_mode), so even these
         // natively-paired turbo types fall back to F16. Query it at runtime,
         // not via #ifdef: that macro is a private compile definition of the
         // ggml-cuda target and isn't propagated to this test executable, so
         // it would reflect nothing about how the linked library was built.
-        const auto expected_mode = backend_has_fa_all_quants(backend.get())
+        const auto expected_mode = backend_has_fa_quants_all(backend.get())
             ? GGML_BACKEND_CUDA_KV_STREAM_ATTENTION_DIRECT
             : GGML_BACKEND_CUDA_KV_STREAM_ATTENTION_F16;
 
@@ -933,8 +930,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -970,8 +967,7 @@ int main() {
 
 
         const auto stats = ggml_backend_cuda_kv_stream_get_stats(runtime);
-        t.assert_true("multi-token streamed spans use MMA partial attention",
-            stats.mma_prefill_attention_spans > 0);
+        t.assert_equal(uint64_t(0), stats.mma_prefill_attention_spans);
         t.assert_equal(uint64_t(6), stats.asynchronous_page_uploads);
         t.assert_equal(uint64_t(12), stats.host_to_device_copy_commands);
         t.assert_equal(uint64_t(6), stats.compute_stream_waits);
@@ -1002,8 +998,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1042,8 +1038,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1301,12 +1297,8 @@ int main() {
         t.assert_equal(uint64_t(0), stats.mma_prefill_attention_spans);
     });
 
-    t.test("wide turbo spill prefill uses the MMA partial path", [](testing & t) {
-        // Wide queries (n_batch > 8) with a multi-page turbo spill drop the
-        // type gate from use_mma_prefill, so they take the MMA partial path
-        // over F16-converted staged pages. Pin that the MMA path engages and
-        // stays equivalent; the narrow (n_batch <= 8) turbo spill stays on
-        // vec partial (covered by the F16 fallback test above).
+    t.test("wide turbo spill prefill uses the vector partial path", [](testing & t) {
+        // Streamed MMA prefill is disabled, so wide turbo spills use vector partial attention over F16-converted pages.
         constexpr int64_t n_kv = 1024;
         constexpr int64_t n_batch = 83;
         constexpr ggml_type type_k = GGML_TYPE_TURBO3_0;
@@ -1315,8 +1307,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1363,8 +1355,7 @@ int main() {
         std::fprintf(stderr,
             "wide turbo spill max_abs=%g mma_spans=%llu\n",
             max_abs, (unsigned long long) stats.mma_prefill_attention_spans);
-        t.assert_true("wide turbo spill uses the MMA partial path",
-            stats.mma_prefill_attention_spans > 0);
+        t.assert_equal(uint64_t(0), stats.mma_prefill_attention_spans);
         // Multi-page spill: accumulation-order difference, not F16 rounding.
         t.assert_true("wide turbo spill stays numerically equivalent",
             std::isfinite(max_abs) && max_abs <= 1e-2f);
@@ -1495,8 +1486,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1549,8 +1540,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1608,8 +1599,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1669,8 +1660,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1720,8 +1711,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1909,8 +1900,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -1962,8 +1953,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -2022,8 +2013,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -2083,8 +2074,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 
@@ -2306,8 +2297,8 @@ int main() {
         if (!t.assert_true("CUDA backend initializes", backend != nullptr)) {
             return;
         }
-        if (!backend_has_fa_all_quants(backend.get())) {
-            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_ALL_QUANTS for bit-exact direct_attention)\n");
+        if (!backend_has_fa_quants_all(backend.get())) {
+            std::fprintf(stderr, "SKIP (requires GGML_CUDA_FA_QUANTS=all for bit-exact direct_attention)\n");
             return;
         }
 

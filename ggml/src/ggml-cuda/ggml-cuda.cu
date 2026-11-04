@@ -875,15 +875,14 @@ static void ggml_backend_cuda_buffer_memset_tensor(ggml_backend_buffer_t buffer,
     CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
 }
 
-// TQ4_1S load-time q8_0 conversion: ON by default for best prefill speed.
-// Native TQ4_1S decode is faster (+29-33%) but prefill is 2× slower because
-// cuBLAS dequant-to-f16 requires per-element inverse WHT.
-// Opt-out: GGML_TQ_NATIVE=1 for decode-heavy workloads (saves 1.7× VRAM).
+// TQ4_1S load-time q8_0 conversion changes the tensor layout and is unsafe for views.
+// Keep native storage by default and allow conversion only when explicitly requested.
 static bool ggml_tq_convert_q8() {
     static int val = -1;
     if (val == -1) {
-        const char * env = getenv("GGML_TQ_NATIVE");
-        val = (env && env[0] == '1') ? 0 : 1;  // default ON, GGML_TQ_NATIVE=1 disables
+        const char * native_env  = getenv("GGML_TQ_NATIVE");
+        const char * convert_env = getenv("GGML_TQ_CONVERT_Q8");
+        val = convert_env && convert_env[0] == '1' && !(native_env && native_env[0] == '1');
     }
     return val == 1;
 }
@@ -2582,8 +2581,21 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
             s03 *= src0_bs;
         } else {
             const auto convert_func = traits::convert_nc(src0->type);
-            GGML_ASSERT(convert_func != nullptr);
-            convert_func(src0->data, src0_alloc.get(), ne00, ne01, ne02, ne03, s01, s02, s03, main_stream);
+            if (convert_func != nullptr) {
+                convert_func(src0->data, src0_alloc.get(), ne00, ne01, ne02, ne03, s01, s02, s03, main_stream);
+            } else {
+                const auto convert_row = traits::convert(src0->type);
+                GGML_ASSERT(convert_row != nullptr);
+                for (int64_t i03 = 0; i03 < ne03; ++i03) {
+                    for (int64_t i02 = 0; i02 < ne02; ++i02) {
+                        for (int64_t i01 = 0; i01 < ne01; ++i01) {
+                            const void * src_row = (const char *) src0->data + i01*nb01 + i02*nb02 + i03*nb03;
+                            cuda_t * dst_row = src0_alloc.get() + ((i03*ne02 + i02)*ne01 + i01)*ne00;
+                            convert_row(src_row, dst_row, ne00, main_stream);
+                        }
+                    }
+                }
+            }
             s01 = ne00;
             s02 = ne01*s01;
             s03 = ne02*s02;
@@ -2607,8 +2619,21 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
             s13 *= src1_bs;
         } else {
             const auto convert_func = traits::convert_nc(src1->type);
-            GGML_ASSERT(convert_func != nullptr);
-            convert_func(src1->data, src1_alloc.get(), ne10, ne11, ne12, ne13, s11, s12, s13, main_stream);
+            if (convert_func != nullptr) {
+                convert_func(src1->data, src1_alloc.get(), ne10, ne11, ne12, ne13, s11, s12, s13, main_stream);
+            } else {
+                const auto convert_row = traits::convert(src1->type);
+                GGML_ASSERT(convert_row != nullptr);
+                for (int64_t i13 = 0; i13 < ne13; ++i13) {
+                    for (int64_t i12 = 0; i12 < ne12; ++i12) {
+                        for (int64_t i11 = 0; i11 < ne11; ++i11) {
+                            const void * src_row = (const char *) src1->data + i11*nb11 + i12*nb12 + i13*nb13;
+                            cuda_t * dst_row = src1_alloc.get() + ((i13*ne12 + i12)*ne11 + i11)*ne10;
+                            convert_row(src_row, dst_row, ne10, main_stream);
+                        }
+                    }
+                }
+            }
             s11 = ne10;
             s12 = ne11*s11;
             s13 = ne12*s12;
@@ -3451,7 +3476,8 @@ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
         ggml_cuda_mul_mat_tq4_1s_mmq(ctx, src0, src1, dst);
         return;
     }
-    if (is_tq_weight && tq_fast_path_ok && src0->type == GGML_TYPE_TQ4_1S) {
+    const bool tq4_half_cublas_supported = !GGML_CUDA_CC_IS_NVIDIA(cc) || cc >= GGML_CUDA_CC_VOLTA;
+    if (is_tq_weight && tq_fast_path_ok && src0->type == GGML_TYPE_TQ4_1S && tq4_half_cublas_supported) {
         // Large prefill: runtime TQ4_1S -> q8_0 scratch conversion + cuBLAS
         ggml_cuda_mul_mat_tq4_1s_cublas(ctx, src0, src1, dst);
         return;

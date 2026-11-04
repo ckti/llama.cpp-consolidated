@@ -94,7 +94,7 @@ pair, independent of everything else in this document:
   dequant pass and workspace bandwidth per page.
 
 `direct_attention` for the streamed path requires the ggml-cuda backend to
-be built with `GGML_CUDA_FA_ALL_QUANTS` (off by default - it substantially
+be built with `GGML_CUDA_FA_QUANTS=all` (off by default - it substantially
 increases build time and the CUDA library size, since it instantiates
 Flash Attention across the full K/V type cross product). **Without it,
 every streamed KV type pair falls back to F16**, regardless of arena size
@@ -110,7 +110,7 @@ same prompts and server flags in both builds, prefill t/s:
 
 | prompt tokens | arena off | arena 1024 MiB | arena 4096 MiB |
 |---:|---:|---:|---:|
-| **`GGML_CUDA_FA_ALL_QUANTS=ON`** | | | |
+| **`GGML_CUDA_FA_QUANTS=all`** | | | |
 | 3902 | 3357 | 3293 | 3279 |
 | 11193 | 3336 | 3336 | 3363 |
 | 17490 | 3267 | 3171 | 3202 |
@@ -239,7 +239,7 @@ stays in ordinary VRAM** and only the target cache streams. Rejected draft
 tokens are rolled back with `seq_rm` on the target, which is bookkeeping-only
 and safe while streaming (see `llama_kv_cache::seq_rm`).
 
-Measured on one RTX 5090 (32 GiB, Linux, `GGML_CUDA_FA_ALL_QUANTS=ON`):
+Measured on one RTX 5090 (32 GiB, Linux, `GGML_CUDA_FA_QUANTS=all`):
 target `Qwen3.8-27B-Q5_0`, draft `mtp-Qwen3.8-27B-Q4_0`,
 `--spec-type draft-mtp`, `-c 16384 -b 2048 -ub 512 -np 1`, 96 generated
 tokens at `temperature 0`, two repetitions per cell. Decode t/s:

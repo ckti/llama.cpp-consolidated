@@ -18,10 +18,9 @@ constexpr int64_t CACHE_WIDTH = 256*4;
 constexpr int64_t CACHE_ROWS = 512;
 constexpr int64_t UPDATE_ROWS = 3;
 
-// Same probe as test-kv-stream-cuda-attn.cpp, because GGML_CUDA_FA_ALL_QUANTS is private to the
-// ggml-cuda target. Direct streamed attention only exists in those builds; a default build
-// converts every page to F16 (docs/kv-stream.md).
-bool cuda_has_fa_all_quants() {
+// Same probe as test-kv-stream-cuda-attn.cpp.
+// Direct streamed attention requires GGML_CUDA_FA_QUANTS=all; a default build converts every page to F16.
+bool cuda_has_fa_quants_all() {
     ggml_backend_reg_t reg = ggml_backend_cuda_reg();
     auto get_features_fn = (ggml_backend_get_features_t) ggml_backend_reg_get_proc_address(
         reg, "ggml_backend_get_features");
@@ -29,7 +28,7 @@ bool cuda_has_fa_all_quants() {
         return false;
     }
     for (const ggml_backend_feature * f = get_features_fn(reg); f->name != nullptr; ++f) {
-        if (std::strcmp(f->name, "FA_ALL_QUANTS") == 0) {
+        if (std::strcmp(f->name, "FA_QUANTS") == 0 && std::strcmp(f->value, "all") == 0) {
             return true;
         }
     }
@@ -83,7 +82,7 @@ std::vector<uint8_t> run_set_rows(
 
 int main() {
     testing t;
-    const bool direct_built = cuda_has_fa_all_quants();
+    const bool direct_built = cuda_has_fa_quants_all();
 
     t.test("KV stream quant types are classified", [](testing & t) {
         // TurboQuant: this loop asserts every quantized/f32/f16/bf16 type is
@@ -107,6 +106,8 @@ int main() {
                 case GGML_TYPE_Q5_CR:
                 case GGML_TYPE_Q6_CR:
                 case GGML_TYPE_Q8_CR:
+                case GGML_TYPE_PQ2_0:
+                case GGML_TYPE_PTQ1_0:
                     continue;
                 default:
                     break;
