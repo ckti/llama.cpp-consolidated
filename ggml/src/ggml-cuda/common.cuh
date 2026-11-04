@@ -622,6 +622,7 @@ template <typename T> struct block_reduce_policy<block_reduce_method::SUM, T> {
         } else {
             static_assert(ggml_cuda_dependent_false_v<T>, "Unsupported type for block reduce sum");
         }
+        return T{};
     }
 
     static __device__ T sentinel() {
@@ -636,6 +637,7 @@ template <typename T> struct block_reduce_policy<block_reduce_method::SUM, T> {
         } else {
             static_assert(ggml_cuda_dependent_false_v<T>, "Unsupported type for block reduce sum");
         }
+        return T{};
     }
 };
 
@@ -646,6 +648,7 @@ template <typename T> struct block_reduce_policy<block_reduce_method::MAX, T> {
         } else {
             static_assert(ggml_cuda_dependent_false_v<T>, "Unsupported type for block reduce max");
         }
+        return T{};
     }
 
     static __device__ T sentinel() {
@@ -656,6 +659,7 @@ template <typename T> struct block_reduce_policy<block_reduce_method::MAX, T> {
         } else {
             static_assert(ggml_cuda_dependent_false_v<T>, "Unsupported type for block reduce max");
         }
+        return T{};
     }
 };
 

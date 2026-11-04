@@ -63,4 +63,6 @@ template<typename dst_t, typename src_t>
     } else {
         return float(x);
     }
+    // CUDA 11.4 requires a return after the constexpr chain.
+    return dst_t{};
 }

@@ -69,7 +69,7 @@ mul_mat_vec_pq2_0_mc(const void * vx_, const void * vy_, float * dst_,
     const size_t  ds_off    = (size_t) stride_col_y * QK8_1; // qs region of a column, padded length
     const char *  y         = (const char *) vy;
 
-    __shared__ float red[splitk > 1 ? nwarps*rows*ncols : 1];
+    [[maybe_unused]] __shared__ float red[splitk > 1 ? nwarps*rows*ncols : 1];
     float acc[rows][ncols] = {};
     [[maybe_unused]] float accg[rows][ncols] = {};
     [[maybe_unused]] const void * GGML_CUDA_RESTRICT vgate = vgate_;

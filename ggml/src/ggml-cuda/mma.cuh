@@ -251,6 +251,7 @@ namespace ggml_cuda_mma {
                 NO_DEVICE_CODE;
                 return -1;
             }
+            return -1;
         }
 
         static __device__ __forceinline__ int get_j(const int l) {
@@ -268,6 +269,7 @@ namespace ggml_cuda_mma {
                 NO_DEVICE_CODE;
                 return -1;
             }
+            return -1;
         }
 #endif // defined(GGML_USE_HIP)
     };

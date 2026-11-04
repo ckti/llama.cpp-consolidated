@@ -476,6 +476,7 @@ static __device__ __forceinline__ const block_t * ggml_cuda_mmq_x_row(
         GGML_UNUSED(x_gate);
         return (const block_t *) x + kbx0 + i*stride;
     }
+    return nullptr;
 }
 
 #include "mmq-load-tiles.cuh"

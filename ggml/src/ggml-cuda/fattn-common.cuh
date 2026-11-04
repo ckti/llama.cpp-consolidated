@@ -1228,8 +1228,9 @@ constexpr __device__ vec_dot_KQ_t get_vec_dot_KQ() {
         return vec_dot_fattn_vec_KQ_turbo5_0<D, nthreads>;
     } else {
         static_assert(type_K == -1, "bad type");
-        return nullptr;
     }
+    // CUDA 11.4 requires a return after the constexpr chain.
+    return nullptr;
 }
 
 template <ggml_type type_V, typename T, int ne>
@@ -1260,8 +1261,9 @@ constexpr __device__ dequantize_V_t get_dequantize_V() {
         return dequantize_V_turbo5_0<T, ne>;
     } else {
         static_assert(type_V == -1, "bad type");
-        return nullptr;
     }
+    // CUDA 11.4 requires a return after the constexpr chain.
+    return nullptr;
 }
 
 template <int ncols1>

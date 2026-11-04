@@ -778,7 +778,7 @@ static __global__ void mul_mat_vec_ptq1_0_ks(
             float result = sum[0];
             if constexpr (has_fusion) {
                 const float * x_bias    = (const float *) fusion.x_bias;
-                const float * gate_bias = (const float *) fusion.gate_bias;
+                [[maybe_unused]] const float * gate_bias = (const float *) fusion.gate_bias;
                 if (small_k_order) {
                     // warp-per-row small-K path: biases are added only when present
                     if (x_bias) {
@@ -815,7 +815,7 @@ static void mul_mat_vec_ptq1_0_ks_launch(
     const int nthreads = (G*bpr + WARP_SIZE - 1) / WARP_SIZE * WARP_SIZE;
     GGML_ASSERT(nthreads <= LB);
     GGML_ASSERT(GATE == (fusion.gate != nullptr));
-    const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr;
+    [[maybe_unused]] const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr;
     const size_t smem = (size_t) (GATE ? 2 : 1) * R * bpr * sizeof(float2);
     const dim3 block_nums((nrows_x + R - 1) / R, 1, 1);
     const dim3 block_dims(nthreads, 1, 1);

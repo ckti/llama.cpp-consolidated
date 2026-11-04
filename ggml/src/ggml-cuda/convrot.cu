@@ -164,7 +164,7 @@ __global__ void convrot_quantize_q8_1_cuda(
     }
 
     constexpr float convrot_scale = 1.0f/16.0f;
-    constexpr int q8_blocks_per_group = QK8_CR/QK8_1;
+    [[maybe_unused]] constexpr int q8_blocks_per_group = QK8_CR/QK8_1;
     const float xi = acc256*convrot_scale;
     const float amax = warp_reduce_max<QK8_1>(fabsf(xi));
     const float d = amax/127.0f;

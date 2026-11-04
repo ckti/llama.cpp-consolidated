@@ -687,7 +687,7 @@ static __global__ void mul_mat_vec_q(
     constexpr int rows_per_cuda_block = tall ? MMVQ_TALL_ROWS_PER_BLOCK : calc_rows_per_block(type, ncols_dst, table_id, small_k, nwarps);
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
 
-    constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
+    [[maybe_unused]] constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
 
     const     int tid = warp_size*threadIdx.y + threadIdx.x;
     const     int row0 = rows_per_cuda_block*blockIdx.x;
@@ -727,8 +727,8 @@ static __global__ void mul_mat_vec_q(
     const float * gate_bias = nullptr;
     const float * x_scale = nullptr;
     const float * gate_scale = nullptr;
-    ggml_glu_op active_glu;
-    float glu_limit = 0.0f;
+    [[maybe_unused]] ggml_glu_op active_glu;
+    [[maybe_unused]] float glu_limit = 0.0f;
 
     if constexpr (has_fusion) {
         use_bias      = fusion.x_bias    != nullptr;
@@ -784,7 +784,7 @@ static __global__ void mul_mat_vec_q(
 
     // partial sum for each thread
     float tmp[ncols_dst][rows_per_cuda_block] = {{0.0f}};
-    float tmp_gate[ncols_dst][rows_per_cuda_block] = {{0.0f}};
+    [[maybe_unused]] float tmp_gate[ncols_dst][rows_per_cuda_block] = {{0.0f}};
 
     const block_q8_1 * y = ((const block_q8_1 *) vy) + sample_y*stride_sample_y + channel_y*stride_channel_y;
     const int kbx_offset = sample_x*stride_sample_x + channel_x*stride_channel_x + row0*stride_row_x;
@@ -806,7 +806,7 @@ static __global__ void mul_mat_vec_q(
         const bool row_ok = uint32_t(row0 + warp) < stride_col_dst;
 
         float acc[ncols_dst]      = { 0.0f };
-        float acc_gate[ncols_dst] = { 0.0f };
+        [[maybe_unused]] float acc_gate[ncols_dst] = { 0.0f };
         if (row_ok) {
             const int kbx_row = kbx_offset + warp * stride_row_x;
             for (int kbx = lane; kbx < blocks_per_row_x; kbx += warp_size) {
@@ -890,7 +890,7 @@ static __global__ void mul_mat_vec_q(
             const bool row_ok = uint32_t(row0 + warp) < nrows_dst;
 
             float acc      = 0.0f;
-            float acc_gate = 0.0f;
+            [[maybe_unused]] float acc_gate = 0.0f;
             if (row_ok && lane < blocks_per_row_x) {
                 const int nblk = ptq1_0_pt_nblk(ncols_x);
                 const char * ycol[1] = { (const char *) y };
@@ -1252,7 +1252,7 @@ static __global__ void mul_mat_vec_q_moe(
     constexpr int vdr = get_vdr_mmvq(type);
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
 
-    constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
+    [[maybe_unused]] constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda(type);
 
     const bool shared_expert = has_fusion && fusion.shared_up && blockIdx.y == gridDim.y - 1;
     if (shared_expert) {
@@ -1666,7 +1666,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
     // 4096-12288 row trunk projections gain 28-42% as well. Matrices under 4096 rows have too few CTAs for it.
     // The same geometry helps any type whose one-column default gives one 128-thread CTA per row (tall output heads).
     // GGML_CUDA_MMVQ_TALL_EXT=0 keeps it PQ2_0-only.
-    const auto should_use_tall = [&] {
+    [[maybe_unused]] const auto should_use_tall = [&] {
         static const bool ext = !getenv("GGML_CUDA_MMVQ_TALL_EXT") || atoi(getenv("GGML_CUDA_MMVQ_TALL_EXT")) != 0;
         // The extended types are left on the default geometry when a gate matrix is fused (gate+up pair): there 8 rows per CTA ran slower.
         const bool ext_ok = ext && mmvq_tall_ext_type(type) && fusion.gate == nullptr;
@@ -2148,7 +2148,7 @@ static __global__ void mul_mat_vec_q_cache(
     const void    * GGML_CUDA_RESTRICT vy  = vy_ptr;
     const int32_t * GGML_CUDA_RESTRICT ids = ids_ptr;
     const int32_t * GGML_CUDA_RESTRICT act_ids = act_ids_ptr;
-    const void    * GGML_CUDA_RESTRICT gate = gate_ptr;
+    [[maybe_unused]] const void * GGML_CUDA_RESTRICT gate = gate_ptr;
     const int32_t * GGML_CUDA_RESTRICT gate_ids = gate_ids_ptr;
     float         * GGML_CUDA_RESTRICT dst = dst_ptr;
 
@@ -2180,11 +2180,11 @@ static __global__ void mul_mat_vec_q_cache(
 
     const block_q8_1 * y = ((const block_q8_1 *) vy) + channel_y*stride_channel_y + token_idx*stride_col_y;
     const int kbx_offset  = channel_x*stride_channel_x + row0*stride_row_x;
-    const int gate_kbx_offset = channel_gate*stride_channel_x + row0*stride_row_x;
+    [[maybe_unused]] const int gate_kbx_offset = channel_gate*stride_channel_x + row0*stride_row_x;
 
     // partial sum for each thread
     float tmp[c_rows_per_block] = {0.0f};
-    float tmp_gate[c_rows_per_block] = {0.0f};
+    [[maybe_unused]] float tmp_gate[c_rows_per_block] = {0.0f};
 
     for (int kbx = threadIdx.x / (qi/vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
         const int kby = kbx * (qk/QK8_1);

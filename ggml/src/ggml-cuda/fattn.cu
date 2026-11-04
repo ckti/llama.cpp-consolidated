@@ -2507,7 +2507,12 @@ static __global__ void flash_attn_mask_to_sparse_indices(
 }
 #endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
 
-void ggml_cuda_flash_attn_ext_compact_mask(
+[[maybe_unused]] static void ggml_cuda_flash_attn_ext_compact_mask(
+        const ggml_tensor * mask, int32_t * indices, int32_t n_kv_max, cudaStream_t stream);
+
+bool ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
+
+[[maybe_unused]] static void ggml_cuda_flash_attn_ext_compact_mask(
         const ggml_tensor * mask, int32_t * indices, int32_t n_kv_max, cudaStream_t stream) {
 #if defined(GGML_USE_HIP) || defined(GGML_USE_MUSA)
     GGML_UNUSED_VARS(mask, indices, n_kv_max, stream);
@@ -2567,6 +2572,7 @@ static __global__ void flash_attn_mask_to_sparse_indices(
         } else {
             return __popc(mask);
         }
+        return 0;
     };
     const int tid      = threadIdx.x;
     const int warp     = tid / warp_size;

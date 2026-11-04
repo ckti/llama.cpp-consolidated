@@ -166,8 +166,8 @@ static __global__ void rms_norm_f32(const float * x,
             if constexpr (do_vec) {
                 const int      ncols4 = ncols / 4;
                 const float4 * x4     = (const float4 *) xc;
-                const float4 * mul4   = (const float4 *) mulc;
-                const float4 * add4   = (const float4 *) addc;
+                [[maybe_unused]] const float4 * mul4 = (const float4 *) mulc;
+                [[maybe_unused]] const float4 * add4 = (const float4 *) addc;
                 float4 *       dst4   = (float4 *) dstc;
 
                 float4 xs[vpt];
@@ -1260,7 +1260,7 @@ static __global__ void __launch_bounds__(block_size) tail_fused_f32(
     const int tid = threadIdx.x;
     __shared__ float2 s_sum2[32];
     __shared__ float  s_sum1[32];
-    __shared__ float  s_sum4[32];
+    [[maybe_unused]] __shared__ float s_sum4[32];
 
     ggml_cuda_pdl_sync();
 
@@ -1301,7 +1301,7 @@ static __global__ void __launch_bounds__(block_size) tail_fused_f32(
         const float scale3 = rms_norm_row_scale(r3, ncols, eps);
         const float ls = lscale[0];
         float4 o = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
-        float t4 = 0.0f;
+        [[maybe_unused]] float t4 = 0.0f;
         if (on) {
             const float4 v3 = ((const float4 *) w3)[tid];
             const float4 rv = ((const float4 *) rr)[tid];
@@ -1387,7 +1387,7 @@ static __global__ void __launch_bounds__(block_size) tail_fused_f32(
     const float r3 = block_reduce<block_reduce_method::SUM, block_size>(t3, s_sum1);
     const float scale3 = rsqrtf(r3 / ncols + eps);
     const float ls = lscale[0];
-    float t4 = 0.0f;
+    [[maybe_unused]] float t4 = 0.0f;
 #pragma unroll
     for (int k = 0; k < 3; ++k) {
         const int col = tid + k*block_size;
