@@ -401,6 +401,13 @@ export interface ApiChatCompletionResponse {
 	}>;
 }
 
+export interface ApiSlotContext {
+	id: number;
+	n_ctx: number;
+	is_processing: boolean;
+	n_prompt_tokens?: number;
+}
+
 export interface ApiSlotData {
 	id: number;
 	id_task: number;

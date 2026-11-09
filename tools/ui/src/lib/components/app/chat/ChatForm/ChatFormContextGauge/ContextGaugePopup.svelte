@@ -2,6 +2,7 @@
 	import { colorLevelBgClass, colorLevelTextClass } from './context-gauge';
 	import ContextGaugeDetails from './ContextGaugeDetails.svelte';
 	import ContextGaugeLoadModel from './ContextGaugeLoadModel.svelte';
+	import ContextGaugeSlots from './ContextGaugeSlots.svelte';
 	import {
 		gaugeCardEnter,
 		gaugeCardLeave,
@@ -12,7 +13,13 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Drawer from '$lib/components/ui/drawer';
 	import { useContextGauge } from '$lib/hooks/use-context-gauge.svelte';
-	import { agenticStore, chatStore, conversationsStore, deviceStore } from '$lib/stores';
+	import {
+		agenticStore,
+		chatStore,
+		conversationsStore,
+		deviceStore,
+		serverStore
+	} from '$lib/stores';
 	import { formatParameters } from '$lib/utils/formatters';
 
 	const gauge = useContextGauge();
@@ -133,6 +140,10 @@
 		<div class="text-xs text-muted-foreground">No context info available</div>
 	{/if}
 
+	{#if gauge.isActiveModelLoaded && (!serverStore.isRouterMode || gauge.activeModelId)}
+		<ContextGaugeSlots model={serverStore.isRouterMode ? gauge.activeModelId : null} />
+	{/if}
+
 	{#if gauge.hasAnyUsage}
 		<ContextGaugeDetails
 			averageTokensPerSecond={gauge.averageTokensPerSecond}
@@ -160,7 +171,7 @@
 				</Drawer.Description>
 			</Drawer.Header>
 
-			<div class="flex flex-col gap-2 px-4 pb-4 max-md:gap-3.5">
+			<div class="flex max-h-[70vh] flex-col gap-2 overflow-y-auto px-4 pb-4 max-md:gap-3.5">
 				{@render usage()}
 
 				{@render body()}
@@ -172,7 +183,7 @@
 {:else if gaugePopup.open}
 	<div
 		bind:this={cardEl}
-		class="absolute z-50 w-64 -translate-x-1/2 rounded-xl border border-border bg-popover p-1.5 text-sm text-popover-foreground shadow-md dark:border-border/20"
+		class="absolute z-50 max-h-[70vh] w-64 -translate-x-1/2 overflow-y-auto rounded-xl border border-border bg-popover p-1.5 text-sm text-popover-foreground shadow-md dark:border-border/20"
 		onpointerenter={gaugeCardEnter}
 		onpointerleave={gaugeCardLeave}
 		role="status"

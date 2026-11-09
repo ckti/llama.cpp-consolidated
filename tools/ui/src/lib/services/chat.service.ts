@@ -38,11 +38,12 @@ import type {
 	ApiChatCompletionToolCall,
 	ApiChatMessageContentPart,
 	ApiChatMessageData,
+	ApiSlotContext,
 	ApiStreamSession
 } from '$lib/types/api';
 import type { OpenAIToolDefinition } from '$lib/types/mcp';
 import { isAbortError } from '$lib/utils/abort';
-import { ApiError } from '$lib/utils/api-fetch';
+import { ApiError, apiFetch } from '$lib/utils/api-fetch';
 import { getAuthHeaders, getJsonHeaders } from '$lib/utils/api-headers';
 import { formatAttachmentText } from '$lib/utils/formatters';
 import { streamIdentity } from '$lib/utils/stream-identity';
@@ -402,6 +403,24 @@ export class ChatService {
 		}
 
 		return titleResponse;
+	}
+
+	static async getSlots(model?: string | null, signal?: AbortSignal): Promise<ApiSlotContext[]> {
+		const params = new URLSearchParams();
+
+		if (model) {
+			params.set('model', model);
+			params.set('autoload', 'false');
+		}
+
+		const query = params.toString();
+		const slots = await apiFetch<ApiSlotContext[]>(`${API_SLOTS.LIST}${query ? `?${query}` : ''}`, {
+			signal
+		});
+
+		if (!Array.isArray(slots)) throw new Error('Invalid slots response');
+
+		return slots;
 	}
 
 	static getStreamState(conversationId: string): ResumableStreamState | null {
