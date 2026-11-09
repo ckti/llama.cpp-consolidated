@@ -139,7 +139,7 @@
 		{@render usage()}
 	{:else}
 		<div class="flex items-center gap-2">
-			<span class="font-medium">Context</span>
+			<span class="font-medium">Context per conversation</span>
 
 			<span class="text-muted-foreground">·</span>
 

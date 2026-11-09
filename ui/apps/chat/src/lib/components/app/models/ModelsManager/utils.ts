@@ -109,6 +109,21 @@ export function configuredContext(option: ModelOption): number | null {
 		: null;
 }
 
+export function configuredTotalContext(option: ModelOption): number | null {
+	const args = modelsStore.routerModels.find((model) => model.id === option.id)?.status?.args ?? [];
+	const index = args.lastIndexOf('--ctx-size');
+	const shortIndex = args.lastIndexOf('-c');
+	const value = args[Math.max(index, shortIndex) + 1];
+
+	if (index < 0 && shortIndex < 0) return null;
+
+	if (!/^\d+$/.test(value ?? '')) return null;
+
+	const size = Number(value);
+
+	return Number.isSafeInteger(size) && size > 0 ? size : null;
+}
+
 /**
  * Capability a model reports: true or false once its listing or its chat template
  * answers, null while the Hub record that carries the template is not read yet.

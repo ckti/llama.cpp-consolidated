@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Badge } from '@ggml-org/llama-ui/ui/badge';
+	import { configuredTotalContext } from '../utils.ts';
 	import {
 		ActionIconCopyToClipboard,
 		BadgesModality,
@@ -27,6 +28,8 @@
 	// a GGUF carries the count in its metadata, a transformers repo in its SafeTensors index
 	let hubParameters = $derived(HuggingFaceService.parameterCount(hub));
 	let draftSidecars = $derived(option.draftSidecars ?? []);
+	let totalContext = $derived(configuredTotalContext(option));
+	let trainedContext = $derived(option.contextLength ?? gguf?.context_length ?? null);
 
 	let modalities = $derived.by(() => {
 		void modelsStore.props.cacheVersion;
@@ -42,16 +45,18 @@
 			value: serverProps?.model_path ?? null
 		},
 		{
-			label: 'Context Size',
-			// the server reports the context it runs with once the model is loaded; until
-			// then the listing, or the Hub, says what the model can take
-			value: serverProps
-				? `${formatNumber(serverProps.default_generation_settings?.n_ctx ?? 0)} tokens`
-				: option.contextLength
-					? `${formatNumber(option.contextLength)} tokens`
-					: gguf?.context_length
-						? `${formatNumber(gguf.context_length)} tokens`
-						: null
+			label: 'Context per slot',
+			value: serverProps?.default_generation_settings?.n_ctx
+				? `${formatNumber(serverProps.default_generation_settings.n_ctx)} tokens`
+				: null
+		},
+		{
+			label: 'Configured total context',
+			value: totalContext ? `${formatNumber(totalContext)} tokens` : null
+		},
+		{
+			label: 'Model reported context',
+			value: trainedContext ? `${formatNumber(trainedContext)} tokens` : null
 		},
 		{ label: 'Model Size', value: meta?.size ? formatFileSize(meta.size) : null },
 		{

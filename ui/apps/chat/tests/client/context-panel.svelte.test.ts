@@ -39,7 +39,7 @@ describe('context panel', () => {
 
 		gaugePopup.open = true;
 
-		await expect.element(screen.getByRole('heading', { name: 'Context' })).toBeVisible();
+		await expect.element(screen.getByRole('heading', { name: 'Context per conversation' })).toBeVisible();
 	});
 
 	it('opens the popover on click, not on hover, on a wider screen', async () => {
