@@ -153,7 +153,7 @@
 	<Drawer.Root bind:open={gaugePopup.open}>
 		<Drawer.Content>
 			<Drawer.Header>
-				<Drawer.Title>Context</Drawer.Title>
+				<Drawer.Title>Context per conversation</Drawer.Title>
 
 				<Drawer.Description class="sr-only">
 					Context window usage of the model the chat runs
@@ -180,7 +180,7 @@
 	>
 		<div class="flex flex-col gap-2 px-2 py-1.5">
 			<div class="flex items-center gap-2">
-				<span class="font-medium">Context</span>
+				<span class="font-medium">Context per conversation</span>
 
 				<span class="text-muted-foreground">·</span>
 

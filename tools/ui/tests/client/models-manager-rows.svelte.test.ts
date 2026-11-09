@@ -2,10 +2,13 @@
 // click or from the keyboard, and a repo row toggles its quants the same way.
 
 import ModelsManagerRowWrapper from './components/ModelsManagerRowWrapper.svelte';
+import ModelsManagerModelConfigurationInformation from '$lib/components/app/models/ModelsManager/ModelsManagerModelConfiguration/ModelsManagerModelConfigurationInformation.svelte';
 import ModelsManagerRepoRow from '$lib/components/app/models/ModelsManager/ModelsManagerRepoRow.svelte';
 import type { ModelQuantGroup } from '$lib/components/app/models/ModelsManager/utils';
-import { ModelGroupKind, ServerRole } from '$lib/enums';
+import { ModelGroupKind, ServerModelStatus, ServerRole } from '$lib/enums';
+import { modelsStore } from '$lib/stores/models/index.svelte';
 import { serverStore } from '$lib/stores/server.svelte';
+import type { ApiLlamaCppServerProps, ApiModelDataEntry } from '$lib/types/api';
 import type { ModelOption } from '$lib/types/models';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
@@ -87,5 +90,33 @@ describe('manager repo row', () => {
 		await screen.getByRole('button', { name: /2 quants available/ }).click();
 
 		expect(toggles).toBe(1);
+	});
+});
+
+describe('model context details', () => {
+	it('shows configured total, effective slot and model context separately', async () => {
+		modelsStore.routerModels = [
+			{
+				id: option.id,
+				status: {
+					args: ['--ctx-size', '262144', '--parallel', '4'],
+					value: ServerModelStatus.LOADED
+				}
+			} as ApiModelDataEntry
+		];
+		const screen = render(ModelsManagerModelConfigurationInformation, {
+			option: { ...option, contextLength: 1048576 },
+			serverProps: {
+				default_generation_settings: { n_ctx: 65536 },
+				total_slots: 4
+			} as ApiLlamaCppServerProps
+		});
+
+		await expect.element(screen.getByText('Configured total context')).toBeVisible();
+		await expect.element(screen.getByText('262,144 tokens')).toBeVisible();
+		await expect.element(screen.getByText('Context per slot')).toBeVisible();
+		await expect.element(screen.getByText('65,536 tokens')).toBeVisible();
+		await expect.element(screen.getByText('Model reported context')).toBeVisible();
+		await expect.element(screen.getByText('1,048,576 tokens')).toBeVisible();
 	});
 });

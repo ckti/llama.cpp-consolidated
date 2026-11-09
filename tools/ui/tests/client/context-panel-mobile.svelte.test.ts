@@ -27,7 +27,9 @@ describe('context panel on a phone', () => {
 
 		gaugePopup.open = true;
 
-		await expect.element(screen.getByRole('heading', { name: 'Context' })).toBeVisible();
+		await expect
+			.element(screen.getByRole('heading', { name: 'Context per conversation' }))
+			.toBeVisible();
 	});
 
 	it('keeps the anchored card on a wider screen', async () => {

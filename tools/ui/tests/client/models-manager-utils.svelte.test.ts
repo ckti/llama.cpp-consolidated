@@ -3,6 +3,7 @@
 // how the tracked downloads become rows of their own.
 
 import {
+	configuredTotalContext,
 	downloadGroups,
 	groupModelQuants,
 	modelContextLength,
@@ -76,6 +77,31 @@ describe('modelContextLength', () => {
 
 	it('reports nothing while no source knows the context', () => {
 		expect(modelContextLength(option('org/Qwen3-8B:Q4_K_M'))).toBeNull();
+	});
+});
+
+describe('configuredTotalContext', () => {
+	it('reads the configured total from the router arguments', () => {
+		modelsStore.routerModels = [
+			{
+				...routerEntry('model', ServerModelStatus.UNLOADED),
+				status: {
+					args: ['--ctx-size', '262144', '--parallel', '4'],
+					value: ServerModelStatus.UNLOADED
+				}
+			}
+		];
+		expect(configuredTotalContext(option('model'))).toBe(262144);
+	});
+
+	it('does not report an automatic or invalid size as a configured total', () => {
+		modelsStore.routerModels = [
+			{
+				...routerEntry('model', ServerModelStatus.UNLOADED),
+				status: { args: ['-c', '0'], value: ServerModelStatus.UNLOADED }
+			}
+		];
+		expect(configuredTotalContext(option('model'))).toBeNull();
 	});
 });
 
