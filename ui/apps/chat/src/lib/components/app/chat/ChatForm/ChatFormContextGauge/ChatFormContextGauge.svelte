@@ -114,7 +114,7 @@
 		<Popover.Content
 			align="end"
 			aria-label="Context"
-			class="w-80 rounded-xl p-3 text-body-sm"
+			class="max-h-[70vh] w-80 overflow-y-auto rounded-xl p-3 text-body-sm"
 			customAnchor={cardAnchor}
 			role="dialog"
 			side="bottom"

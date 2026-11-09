@@ -2,13 +2,14 @@
 	import { colorLevelValueTextClass } from './context-gauge';
 	import ContextGaugeBreakdown from './ContextGaugeBreakdown.svelte';
 	import ContextGaugeDetails from './ContextGaugeDetails.svelte';
+	import ContextGaugeSlots from './ContextGaugeSlots.svelte';
 	import ContextGaugeLoadModel from './ContextGaugeLoadModel.svelte';
 	import { gaugePopupClose } from './gauge-popup.svelte';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { FoldVertical, Loader2 } from '@lucide/svelte';
 	import { useContextBreakdown } from '#lib/hooks/use-context-breakdown.svelte.ts';
 	import { useContextGauge } from '#lib/hooks/use-context-gauge.svelte.ts';
-	import { agenticStore, chatStore, conversationsStore, deviceStore } from '#lib/stores/index.ts';
+	import { agenticStore, chatStore, conversationsStore, deviceStore, serverStore } from '#lib/stores/index.ts';
 	import { formatParameters } from '#lib/utils/formatters.ts';
 
 	interface Props {
@@ -114,6 +115,10 @@
 		</div>
 	{/if}
 
+	{#if gauge.isActiveModelLoaded && (!serverStore.isRouterMode || gauge.activeModelId)}
+		<ContextGaugeSlots model={serverStore.isRouterMode ? gauge.activeModelId : null} />
+	{/if}
+
 	{#if gauge.hasAnyUsage}
 		<ContextGaugeDetails
 			averageDecodeSpeed={gauge.averageTokensPerSecond}
@@ -134,7 +139,7 @@
 
 <!-- the shell's padding is the panel's only margin, as in the form's other panels, rather than the
      two stacking; a drawer brings its own frame and so asks the panel for a wider one -->
-<div class={['flex flex-col gap-3', inDrawer && 'px-4 pb-4 max-md:gap-4']}>
+<div class={['flex flex-col gap-3', inDrawer && 'max-h-[70vh] overflow-y-auto px-4 pb-4 max-md:gap-4']}>
 	{#if inDrawer}
 		{@render usage()}
 	{:else}
