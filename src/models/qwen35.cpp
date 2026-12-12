@@ -491,7 +491,7 @@ ggml_tensor * llama_model_qwen35::graph::build_layer_attn_linear(
 
     ggml_tensor * conv_input = build_conv_state(inp, conv_states_all, qkv_mixed, conv_kernel_size, conv_channels, il);
 
-    // ring path: read per-seq live state directly from the cache inside the
+    // Read per-seq live state directly from the cache inside the
     // fused GDN op (rows mode) instead of a gather per layer.
     // GGML_GDN_STATE_GATHER=1 restores the legacy gathered path (A/B).
     // rows mode (the src[6] variant) is implemented on CPU and Metal only;
@@ -504,7 +504,11 @@ ggml_tensor * llama_model_qwen35::graph::build_layer_attn_linear(
     // row in plane 0, gathered with its own row indices (s_copy carries the conv rollback plane)
     const bool gdn_rpl = inp->s_rpl_ctrl != nullptr;
 
-    const bool gdn_state_rows = gdn_state_rows_env && gdn_state_rows_dev_ok && cparams.n_rs_seq > 0 && !gdn_rpl;
+    // Extra relocation can overwrite a source row before GDN reads it. Multiple sequences also need read-before-write ordering.
+    const bool gdn_state_rows_safe = n_seqs == 1 && mctx_cur->get_n_rs() == 1;
+    const bool gdn_state_rows_path = cparams.n_rs_seq > 0 || (n_seq_tokens == 1 && cparams.fused_gdn_ar);
+    const bool gdn_state_rows =
+        gdn_state_rows_env && gdn_state_rows_dev_ok && gdn_state_rows_safe && gdn_state_rows_path && !gdn_rpl;
 
     ggml_tensor * state;
     if (gdn_rpl) {
@@ -771,7 +775,8 @@ llama_model_qwen35::graph_mtp::graph_mtp(const llama_model & model, const llm_gr
     // token, so they keep the full graph.
     static const bool kv_only_on = [] {
         const char * e = getenv("LLAMA_MTP_KV_ONLY");
-        return e ? atoi(e) != 0 : llama_sycl_present();
+        const char * l = getenv("LLAMA_MTP_PREFILL_LEAN");  // the lean prefill implies the K/V-only head pass
+        return e ? atoi(e) != 0 : (llama_sycl_present() || (l && atoi(l) != 0));
     }();
     const bool kv_only = kv_only_on && n_outputs == 0 && cparams.embeddings_nextn_masked;
 
@@ -966,7 +971,7 @@ void llama_model_qwen35::graph_mtp::build_chain(const llama_model & model) {
 
     const int64_t n_steps = cparams.mtp_chain_n;
     GGML_ASSERT(n_steps >= 1 && n_tokens >= n_steps);
-    GGML_ASSERT(ubatch.token && ubatch.embd && "MTP chain needs tokens and hidden rows");
+    GGML_ASSERT(ubatch.token && ubatch.embd_state && "MTP chain needs tokens and hidden rows");
     const int64_t n_lead = n_tokens - n_steps + 1;  // step 0: catch-up rows + the anchor
 
     int sections[4];
@@ -976,8 +981,6 @@ void llama_model_qwen35::graph_mtp::build_chain(const llama_model & model) {
     auto inp = std::make_unique<llm_graph_input_embd_h>(hparams.n_embd_inp(), hparams.n_embd);
     inp->tokens = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_tokens);
     ggml_set_input(inp->tokens);
-    inp->embd = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.n_embd_inp(), n_tokens);
-    ggml_set_input(inp->embd);
     inp->h = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.n_embd, n_tokens);
     ggml_set_input(inp->h);
     ggml_set_name(inp->h, "mtp_h_input");

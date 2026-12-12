@@ -168,6 +168,7 @@ extern "C" {
         LLAMA_FTYPE_MOSTLY_Q5_CR         = 45, // except 1d tensors
         LLAMA_FTYPE_MOSTLY_Q6_CR         = 46, // except 1d tensors
         LLAMA_FTYPE_MOSTLY_TQ3_4S        = 47, // except 1d tensors
+        LLAMA_FTYPE_MOSTLY_PQ1_0     = 144, // except 1d tensors (Prism group-64 binary, 1.25 bpw)
 
         LLAMA_FTYPE_GUESSED = 1024, // not specified in the model file
     };
@@ -463,6 +464,12 @@ extern "C" {
         // a caller built against a pre-streaming header keeps the same
         // offsets for every field before it.
         uint32_t kv_stream_arena_mib;
+        // tiered KV cache [EXPERIMENTAL]: keep only the first n_kv_vram_cells cells of each K/V tensor in
+        // device memory and the rest in pinned host memory mapped into the same device range (CUDA VMM), so
+        // the context can be larger than what fits in VRAM. Positions past the line are read over PCIe, only
+        // once a sequence is that deep. Output is identical to an all-device cache. 0 = all in device memory.
+        // Needs flash attention, the same type for K and V, one stream and all offloaded layers on one device.
+        uint32_t n_kv_vram_cells;
     };
 
     struct llama_model_tensor_override {

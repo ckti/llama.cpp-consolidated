@@ -301,6 +301,7 @@ const std::vector<ggml_type> kv_cache_types = {
     GGML_TYPE_TURBO4_0,
     GGML_TYPE_TURBO5_0,
     GGML_TYPE_TURBO6_0,
+    GGML_TYPE_PQ2_0M,
 };
 
 static ggml_type kv_cache_type_from_str(const std::string & s) {
@@ -1683,6 +1684,20 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_CHECKPOINT_MIN_SPACING_NT").set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
+        {"-cent", "--checkpoint-every-nt"}, "N",
+        string_format("also create a context checkpoint inside a long message every N prompt tokens, so a later prompt\n"
+                      "that diverges inside that message restores the nearest checkpoint instead of processing the whole\n"
+                      "prompt again (hybrid / recurrent models; default: %d, 0 = only at user messages and the prompt end);\n"
+                      "it also lowers --checkpoint-min-step to N, so these checkpoints are not filtered or evicted as too close",
+                      params.checkpoint_every_nt),
+        [](common_params & params, int value) {
+            if (value < 0) {
+                throw std::invalid_argument("checkpoint-every-nt must be non-negative");
+            }
+            params.checkpoint_every_nt = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_CHECKPOINT_EVERY_NT"));
+    add_opt(common_arg(
         {"-cram", "--cache-ram"}, "N",
         string_format("set the maximum cache size in MiB (default: %d, 0 for decision models, -1 - no limit, 0 - disable)"
             "[(more info)](https://github.com/ggml-org/llama.cpp/pull/16391)", params.cache_ram_mib),
@@ -2449,6 +2464,23 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.kv_mean_center_path = value;
         }
     ).set_env("LLAMA_ARG_KV_MEAN_CENTER"));
+    add_opt(common_arg(
+        {"--kv-vram-cells"}, "N",
+        "tiered KV cache: keep the first N cells of each layer's K/V in VRAM and the rest in pinned system RAM\n"
+        "mapped into the same device range (CUDA VMM), so the context can exceed VRAM. Positions past N are\n"
+        "read over PCIe once a sequence is that deep; output is identical to an all-VRAM cache. It is slower past N:\n"
+        "decode at a depth with most of the cache in host memory can drop several times (H200, 72% of the cache in\n"
+        "host memory: 250 -> 60 t/s), so use it only when the cache does not fit in VRAM. It needs flash attention\n"
+        "(-fa on), the same type for K and V, a unified KV cache or one sequence, and all offloaded layers on one\n"
+        "CUDA device. If one of these is not true, or the tiered buffer cannot be allocated, the cache stays in the\n"
+        "plain device buffer and a warning gives the reason. 0 = off (default)",
+        [](common_params & params, int value) {
+            if (value < 0) {
+                throw std::invalid_argument("invalid value");
+            }
+            params.n_kv_vram_cells = value;
+        }
+    ).set_env("LLAMA_ARG_KV_VRAM_CELLS"));
     add_opt(common_arg(
         {"--hellaswag"},
         "compute HellaSwag score over random tasks from datafile supplied with -f",
@@ -4311,6 +4343,17 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.speculative.synth_rates = std::move(rates);
         }
     ).set_spec().set_examples({LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_SYNTH_RATES"));
+    add_opt(common_arg(
+        {"--spec-draft-window"}, "N",
+        string_format("draft (MTP) context keeps only the last N rows, so its cache stays small and a draft pass costs "
+                      "the same at any depth; 0 = full history (default: %d)", params.speculative.draft.n_window),
+        [](common_params & params, int value) {
+            if (value < 0) {
+                throw std::invalid_argument("invalid value");
+            }
+            params.speculative.draft.n_window = value;
+        }
+    ).set_spec().set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_SPEC_DRAFT_WINDOW"));
 
     add_opt(common_arg(
         {"--spec-draft-p-split", "--draft-p-split"}, "P",

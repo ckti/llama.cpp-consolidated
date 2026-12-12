@@ -29,6 +29,7 @@
 #include <deque>
 #include <exception>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <filesystem>
 #include <random>
@@ -1413,6 +1414,7 @@ private:
         }
 
         params_base = params;
+
         const auto output_limits = server_output_limits(params_base);
         params_base.n_outputs_max = output_limits.total;
         params_base.n_outputs_max_per_seq = output_limits.per_seq;
@@ -1869,7 +1871,7 @@ private:
 
         if (params_base.n_ctx_checkpoints > 0) {
             SRV_TRC("context checkpoints enabled, max = %d, min spacing = %d\n",
-                    params_base.n_ctx_checkpoints, params_base.checkpoint_min_step);
+                    params_base.n_ctx_checkpoints, checkpoint_min_spacing());
         } else {
             SRV_TRC("%s", "context checkpoints disabled\n");
         }
@@ -2061,6 +2063,26 @@ private:
         return nullptr;
     }
 
+    void cache_idle_slots(int32_t id_slot_keep = -1) {
+        if (params_base.cache_idle_slots) {
+            for (auto & slot : slots) {
+                if (slot.id != id_slot_keep && !slot.is_processing()) {
+                    SLT_TRC(slot, "%s", "saving idle slot to prompt cache\n");
+
+                    if (slot.prompt_save(*prompt_cache)) {
+                        SLT_DBG(slot, "%s", "__TEST_TAG_CACHE_IDLE_SLOT__\n");
+                        prompt_cache->update();
+                    }
+
+                    if (params_base.kv_unified) {
+                        // [TAG_IDLE_SLOT_CLEAR]
+                        slot.prompt_clear();
+                    }
+                }
+            }
+        }
+    }
+
     server_slot * get_available_slot(const server_task & task) {
         server_slot * ret = nullptr;
 
@@ -2117,7 +2139,8 @@ private:
             }
 
             if (ret != nullptr) {
-                const float f_keep = (f_sim_best*task.tokens.size()) / ret->prompt.tokens.size();
+                const float f_keep = ret->prompt.tokens.size() > 0 ?
+                    (f_sim_best*task.tokens.size()) / ret->prompt.tokens.size() : 0.0f;
 
                 if (task.id_slot == -1) {
                     SLT_INF(*ret, "selected slot by LCP similarity, f_sim_best = %.3f (> %.3f thold), f_keep = %.3f\n",
@@ -2145,10 +2168,8 @@ private:
         }
 
         if (ret) {
-            update_cache = update_cache && prompt_cache;
-
-            // cache prompts only for the tasks that reuse them
-            update_cache = update_cache && !task.is_stateless();
+            update_cache = prompt_cache && !task.is_stateless() &&
+                (update_cache || prompt_cache->has_better(ret->prompt, task.tokens));
 
             if (update_cache) {
                 SRV_TRC("%s", "updating prompt cache\n");
@@ -2168,6 +2189,15 @@ private:
                 // would trade a still-valid state for a full re-prefill.
                 if (saved && !loaded) {
                     ret->prompt_clear();
+
+                    if (params_base.kv_unified && params_base.cache_idle_slots) {
+                        cache_idle_slots(ret->id);
+
+                        SLT_INF(*ret, "%s", "retrying prompt restore after clearing idle slots\n");
+                        if (!ret->prompt_load(*prompt_cache, task.tokens)) {
+                            ret->prompt_clear();
+                        }
+                    }
                 }
 
                 if (saved || loaded) {
@@ -2989,6 +3019,13 @@ private:
         return true;
     }
 
+    // --checkpoint-every-nt N places checkpoints N tokens apart, so it also lowers the minimum spacing: the checks
+    // use "more than spacing", so N - 1 keeps checkpoints exactly N apart (creation and eviction)
+    int32_t checkpoint_min_spacing() const {
+        const int32_t every_nt = params_base.checkpoint_every_nt;
+        return every_nt > 0 ? std::min(params_base.checkpoint_min_step, every_nt - 1) : params_base.checkpoint_min_step;
+    }
+
     // n_tokens_cur: the number of tokens added to the batch for the current slot
     void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max) {
         // Slot restore can synthesize a checkpoint without an active inference task.
@@ -3009,7 +3046,7 @@ private:
         for (auto it = slot.prompt.checkpoints.begin();
                 slot.prompt.checkpoints.size() + 1 >= (size_t) params_base.n_ctx_checkpoints &&
                 it != slot.prompt.checkpoints.end(); ) {
-            if (it->id_task != id_task && last >= 0 && it->n_tokens <= last + params_base.checkpoint_min_step) {
+            if (it->id_task != id_task && last >= 0 && it->n_tokens <= last + checkpoint_min_spacing()) {
                 SLT_TRC(slot, "erasing context checkpoint too close to an earlier one (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
                         it->pos_min, it->pos_max, it->n_tokens, (float) it->size() / 1024 / 1024);
 
@@ -3361,27 +3398,7 @@ private:
                         break; // drop the task
                     }
 
-                    if (params_base.cache_idle_slots) {
-                        for (auto & slot : slots) {
-                            if (!slot.is_processing()) {
-                                SLT_TRC(slot, "%s", "saving idle slot to prompt cache\n");
-
-                                const bool saved = slot.prompt_save(*prompt_cache);
-                                if (saved) {
-                                    SLT_DBG(slot, "%s", "__TEST_TAG_CACHE_IDLE_SLOT__\n");
-                                    prompt_cache->update();
-                                }
-
-                                if (params_base.kv_unified && saved) {
-                                    // [TAG_IDLE_SLOT_CLEAR]
-                                    // only clear when the state actually made it into the
-                                    // prompt cache - a failed save means the cache cannot
-                                    // hold it, and clearing would destroy the only copy
-                                    slot.prompt_clear();
-                                }
-                            }
-                        }
-                    }
+                    cache_idle_slots();
                 } break;
             case SERVER_TASK_TYPE_CANCEL:
                 {
@@ -4802,7 +4819,7 @@ private:
                             const auto pos = slot.prompt.n_tokens();
                             const auto & checkpoints = slot.prompt.checkpoints;
 
-                            if (pos == last_user_pos || checkpoints.empty() || pos > checkpoints.back().n_tokens + params_base.checkpoint_min_step) {
+                            if (pos == last_user_pos || checkpoints.empty() || pos > checkpoints.back().n_tokens + checkpoint_min_spacing()) {
                                 break;
                             }
                         }
@@ -4857,8 +4874,11 @@ private:
                         slot.init_sampler();
                     } else {
                         // skip ordinary mid-prompt checkpoints, unless the batch starts a user
-                        // message or we are near the end of the prompt
-                        if (!is_user_start && !near_prompt_end) {
+                        // message, we are near the end of the prompt, or --checkpoint-every-nt is due
+                        const bool every_nt_due = params_base.checkpoint_every_nt > 0 &&
+                            n_tokens_start >= (slot.prompt.checkpoints.empty() ? 0 : slot.prompt.checkpoints.back().n_tokens) +
+                                              params_base.checkpoint_every_nt;
+                        if (!is_user_start && !near_prompt_end && !every_nt_due) {
                             do_checkpoint = false;
                         }
                     }
@@ -4879,7 +4899,7 @@ private:
                     do_checkpoint = do_checkpoint && (
                             slot.prompt.checkpoints.empty() ||
                             is_last_user_message || near_prompt_end ||
-                            n_tokens_start > slot.prompt.checkpoints.back().n_tokens + params_base.checkpoint_min_step);
+                            n_tokens_start > slot.prompt.checkpoints.back().n_tokens + checkpoint_min_spacing());
                     SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
 
                     // note: we create the checkpoint before calling llama_decode(), so the current batch is not
@@ -4990,8 +5010,13 @@ private:
         // yield to the queue, so we can still handle metrics tasks while decoding
         // note: the sync is done here too, so that the wait is also covered by the yield
         int ret = 0;
+        static const bool prefill_lean = [] { const char * e = getenv("LLAMA_MTP_PREFILL_LEAN"); return e && atoi(e) != 0; }();
         queue_tasks.yield_to_queue([&]() {
             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
+            // the MTP head's held prompt batch runs while this target batch computes (before the wait for outputs)
+            if (ret == 0 && spec && prefill_lean && !common_speculative_flush_lean(spec.get(), batch.view)) {
+                SRV_ERR("%s", "failed to process speculative batch (lean flush)\n");
+            }
             if (ret == 0 && has_output) {
                 llama_synchronize(ctx_tgt);
             }
@@ -5062,6 +5087,41 @@ private:
             spec_process = false;
             for (int32_t i = 0; i < batch.view.size() && !spec_process; ++i) {
                 spec_process = batch.view.tokens[i].pos[0] <= params_base.speculative.draft.n_depth_max;
+            }
+        }
+
+        // with one slot and no window, common_speculative_init sizes the draft context for depth-max: a view that
+        // reaches it starts at or below the cutoff and holds at most n_batch tokens
+        if (spec_process && params_base.speculative.draft.n_depth_max > 0 && params_base.speculative.draft.n_window == 0 &&
+                params_base.n_parallel == 1) {
+            GGML_ASSERT(batch.view.tokens.back().pos[0] < params_base.speculative.draft.n_depth_max + params_base.n_batch);
+        }
+
+        // --spec-draft-window: before feeding this view to the draft context, drop the rows of each sequence in the
+        // view that are older than the window, measured from that sequence's first position in the view. Sequences
+        // that are not in the view keep their rows. The draft context is sized for the window
+        // (common_speculative_init), so freed cells are reused and its attention span stays short.
+        if (spec_process && ctx_dft && params_base.speculative.draft.n_window > 0) {
+            std::map<llama_seq_id, llama_pos> seq_pos_min;
+            const auto add_pos = [&](llama_seq_id sid, llama_pos pos) {
+                auto it = seq_pos_min.find(sid);
+                if (it == seq_pos_min.end()) {
+                    seq_pos_min.emplace(sid, pos);
+                } else {
+                    it->second = std::min(it->second, pos);
+                }
+            };
+            for (const auto & tok : batch.view.tokens) {
+                add_pos(tok.seq_id, tok.pos[0]);
+                for (const llama_seq_id sid : tok.seq_ids_extra) {
+                    add_pos(sid, tok.pos[0]);
+                }
+            }
+            for (const auto & [sid, pos_min] : seq_pos_min) {
+                const llama_pos hi = pos_min - params_base.speculative.draft.n_window;
+                if (hi > 0) {
+                    llama_memory_seq_rm(llama_get_memory(ctx_dft), sid, 0, hi);
+                }
             }
         }
 

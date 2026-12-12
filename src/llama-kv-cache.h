@@ -5,6 +5,7 @@
 #include "llama-kv-cells.h"
 #include "llama-memory.h"
 
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -143,7 +144,8 @@ public:
                  const char *   name_tag = "",
                           size_t kv_stream_stage_bytes = 0,
                           void * kv_stream_phase_arena = nullptr,
-                          size_t kv_stream_maximum_pool_bytes = 0);
+                          size_t kv_stream_maximum_pool_bytes = 0,
+                     uint32_t   n_kv_vram_cells = 0); // tiered KV: cells past this live in host memory (0 = all VRAM)
 
     ~llama_kv_cache() = default;
 
@@ -408,6 +410,11 @@ private:
     // references before this owner releases the initial reference.
     kv_stream_runtime_owner kv_stream_runtime;
     llama_memory_bufs ctxs_bufs;
+
+    // tiered KV: cells [0, tier_cells) of a layer in a tiered buffer are in VRAM, the other cells are in host memory
+    uint32_t tier_cells = 0;
+    // tiered buffer type of a layer -> plain buffer type of its device
+    std::map<ggml_backend_buffer_type_t, ggml_backend_buffer_type_t> tier_bufts;
 
     // the current index from where we start searching for a free slot in the ring buffer of KV cells (see find_slot())
     // note: this is not part of the KV state and it's only used to speed-up the find_slot() method

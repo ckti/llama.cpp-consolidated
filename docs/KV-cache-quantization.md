@@ -9,7 +9,7 @@ quantization:
 
 | Type               | Enum                       | Size            | Compression vs f16 |
 |--------------------|----------------------------|-----------------|--------------------|
-| `turbo2`           | `GGML_TYPE_TURBO2_0` (144)  | 2.125 bits/value | 7.5x              |
+| `turbo2`           | `GGML_TYPE_TURBO2_0` (146)  | 2.125 bits/value | 7.5x              |
 | `turbo3`           | `GGML_TYPE_TURBO3_0` (44)  | 3.125 bits/value | 5.1x              |
 | `turbo4`           | `GGML_TYPE_TURBO4_0` (47)  | 4.125 bits/value | 3.9x              |
 | `turbo5`           | `GGML_TYPE_TURBO5_0` (51)  | 5.125 bits/value | 3.1x              |
@@ -145,3 +145,5 @@ its generic dequantize path leaves TQ weights in the WHT-rotated domain, so TQ
 models are unsupported on SYCL. For TQ MoE weights, the small-batch
 `MUL_MAT_ID` path routes experts on device and stays CUDA-graph capturable;
 only the large-batch fallback dequantizes to f16 and synchronizes the stream.
+
+Recreate TURBO2_0 cache snapshots that use type ID 144. That ID is reserved for Prism PQ1_0 models. TURBO2_0 now uses runtime type ID 146.

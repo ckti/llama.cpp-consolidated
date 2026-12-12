@@ -2845,6 +2845,13 @@ static void ggml_cuda_flash_attn_ext_mma_f16_switch_ncols2(ggml_backend_cuda_con
         }
     }
 
+    // gqa_ratio 6 (e.g. 24 Q heads on 4 KV heads): with ncols2 = 8 two of the eight head slots of every MMA tile are padding (25 % of the MMA work).
+    // For many query tokens (prompt processing) that waste outweighs the repeated K/V loads of ncols2 = 2; for few tokens (decode, MTP verify) it does not.
+    if (use_gqa_opt && gqa_ratio == 6 && Q->ne[1] >= 64) {
+        ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 2, type_KV>(ctx, dst);
+        return;
+    }
+
     if (use_gqa_opt && gqa_ratio > 4) {
         ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 8, type_KV>(ctx, dst);
         return;
@@ -3212,6 +3219,21 @@ static fattn_vec_case_t ggml_cuda_get_fattn_vec_case(const int64_t head_size, co
     FATTN_VEC_CASE(256, TURBO6_0, TURBO5_0)
     FATTN_VEC_CASE(128, TURBO6_0, TURBO6_0)
     FATTN_VEC_CASE(256, TURBO6_0, TURBO6_0)
+    FATTN_VEC_CASES_ALL_D(PQ2_0M, F16)
+    FATTN_VEC_CASES_ALL_D(PQ2_0M, BF16)
+    FATTN_VEC_CASES_ALL_D(PQ2_0M, Q4_0)
+    FATTN_VEC_CASES_ALL_D(PQ2_0M, Q4_1)
+    FATTN_VEC_CASES_ALL_D(PQ2_0M, Q5_0)
+    FATTN_VEC_CASES_ALL_D(PQ2_0M, Q5_1)
+    FATTN_VEC_CASES_ALL_D(PQ2_0M, Q8_0)
+    FATTN_VEC_CASES_ALL_D(PQ2_0M, PQ2_0M)
+    FATTN_VEC_CASES_ALL_D(F16,  PQ2_0M)
+    FATTN_VEC_CASES_ALL_D(BF16, PQ2_0M)
+    FATTN_VEC_CASES_ALL_D(Q4_0, PQ2_0M)
+    FATTN_VEC_CASES_ALL_D(Q4_1, PQ2_0M)
+    FATTN_VEC_CASES_ALL_D(Q5_0, PQ2_0M)
+    FATTN_VEC_CASES_ALL_D(Q5_1, PQ2_0M)
+    FATTN_VEC_CASES_ALL_D(Q8_0, PQ2_0M)
 
     return nullptr;
 }
@@ -3265,6 +3287,8 @@ static bool ggml_cuda_fattn_kv_type_supported(const ggml_type type) {
         case GGML_TYPE_Q5_0:
         case GGML_TYPE_Q5_1:
         case GGML_TYPE_Q8_0:
+        case GGML_TYPE_PQ2_0:
+        case GGML_TYPE_PQ2_0M:
             return true;
         case GGML_TYPE_TURBO2_0:
         case GGML_TYPE_TURBO3_0:
@@ -3446,6 +3470,10 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
         if (!ggml_cuda_fattn_turbo56_pair_supported(K->type, V->type)) {
             return BEST_FATTN_KERNEL_NONE;
         }
+    }
+    // a K/V row must be whole blocks of its type (PQ2_0 / PQ2_0M blocks are 128 wide, D = 64 is half a block)
+    if (K->ne[0] % ggml_blck_size(K->type) != 0 || V->ne[0] % ggml_blck_size(V->type) != 0) {
+        return BEST_FATTN_KERNEL_NONE;
     }
 
     if (mask && mask->ne[2] != 1) {
@@ -3639,7 +3667,7 @@ static ggml_tensor ggml_cuda_fattn_pad72_desc(const ggml_tensor * src, const ggm
     return t;
 }
 
-// only pad when the padded problem would run on the MMA kernel (mask, sinks, softcap, ALiBi and GQA rules unchanged)
+// only pad when the padded problem would run on the MMA kernel (mask, sinks, ALiBi and GQA rules unchanged)
 static bool ggml_cuda_fattn_pad72_selects_mma(const int device, const ggml_tensor * dst) {
     ggml_tensor Qp = ggml_cuda_fattn_pad72_desc(dst->src[0], GGML_TYPE_F32, nullptr);
     ggml_tensor Kp = ggml_cuda_fattn_pad72_desc(dst->src[1], GGML_TYPE_F16, nullptr);
@@ -3657,8 +3685,17 @@ static bool ggml_cuda_fattn_pad72_applies(const int device, const int cc, const 
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
+    float logit_softcap;
+    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
+    // the MMA launcher takes the Q strides and the K/V nb1/nb2 as int32, and padding grows them by 80/72
+    const bool strides_fit =
+        (int64_t) FATTN_PAD72_D*sizeof(float)*Q->ne[1]*Q->ne[2] <= INT_MAX &&
+        (int64_t) FATTN_PAD72_D*sizeof(half)*K->ne[1] <= INT_MAX &&
+        (int64_t) FATTN_PAD72_D*sizeof(half)*V->ne[1] <= INT_MAX;
+    // softcap is only implemented for head sizes 128/256/512, so leave it on its current path
     return enabled && turing_mma_available(cc) &&
         Q->ne[0] == 72 && K->ne[0] == 72 && V->ne[0] == 72 && Q->ne[1] > 8 &&
+        logit_softcap == 0.0f && strides_fit &&
         (K->type == GGML_TYPE_F16 || K->type == GGML_TYPE_F32) &&
         (V->type == GGML_TYPE_F16 || V->type == GGML_TYPE_F32) &&
         ggml_cuda_fattn_pad72_selects_mma(device, dst);
@@ -3737,6 +3774,9 @@ static void ggml_cuda_flash_attn_ext_pad72(ggml_backend_cuda_context & ctx, ggml
     CUDA_CHECK(cudaGetLastError());
 }
 
+// ggml-cuda.cu: host-tail staging of tiered buffers (ggml_backend_cuda_tier_buffer_type)
+void * ggml_cuda_tier_stage(int device, const void * ptr, size_t nbytes, cudaStream_t stream);
+
 void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     ggml_cuda_set_device(ctx.device);
     const int device = ggml_cuda_get_device();
@@ -3744,6 +3784,26 @@ void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst
         ggml_cuda_flash_attn_ext_pad72(ctx, dst);
         return;
     }
+
+    // K/V in a tiered buffer whose host tail this op reaches: copy the used host rows into the VRAM staging
+    // buffer with the copy engine and point K/V at the all-VRAM alias of the same range for this op. Prefill
+    // kernels read each K/V row once per query tile, which for host rows would be PCIe traffic every time;
+    // decode reads each row once, but DMA moves it faster than SMs reading host memory from inside the
+    // kernel (RTX 4070, 180k context, 86k cells in host memory: +28% decode). Nothing is copied for ops
+    // that stay below the tier line. The staged bytes are the same bytes, so results are unchanged.
+    ggml_tensor * K = dst->src[1];
+    ggml_tensor * V = dst->src[2];
+    void * K_data = K ? K->data : nullptr;
+    void * V_data = V ? V->data : nullptr;
+    if (K && V && V != K) {
+        if (void * a = ggml_cuda_tier_stage(ctx.device, K->data, ggml_nbytes(K), ctx.stream())) {
+            K->data = a;
+        }
+        if (void * a = ggml_cuda_tier_stage(ctx.device, V->data, ggml_nbytes(V), ctx.stream())) {
+            V->data = a;
+        }
+    }
+
     switch (ggml_cuda_get_best_fattn_kernel(ggml_cuda_get_device(), dst)) {
         case BEST_FATTN_KERNEL_NONE:
             GGML_ABORT("fatal error");
@@ -3756,6 +3816,13 @@ void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst
         case BEST_FATTN_KERNEL_MMA_F16:
             ggml_cuda_flash_attn_ext_mma_f16(ctx, dst);
             break;
+    }
+
+    if (K) {
+        K->data = K_data;
+    }
+    if (V) {
+        V->data = V_data;
     }
 }
 

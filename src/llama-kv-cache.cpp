@@ -15,6 +15,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -203,7 +204,8 @@ llama_kv_cache::llama_kv_cache(
              const char *   name_tag,
                      size_t kv_stream_stage_bytes,
                      void * kv_stream_phase_arena,
-                     size_t kv_stream_maximum_pool_bytes) :
+                     size_t kv_stream_maximum_pool_bytes,
+                 uint32_t   n_kv_vram_cells) :
     model(model), hparams(hparams), v_trans(v_trans),
     n_seq_max(n_seq_max), n_stream(unified ? 1 : n_seq_max), n_swa(n_swa),
     attn_rot_bufs(no_alloc), swa_type(swa_type), ctxs_bufs(no_alloc),
@@ -375,6 +377,40 @@ llama_kv_cache::llama_kv_cache(
             }
         }
     }
+    // tiered KV (n_kv_vram_cells): tier_off is the reason when a layer does not use it
+    tier_cells = n_kv_vram_cells < kv_size ? GGML_PAD(n_kv_vram_cells, 256u) : kv_size;
+    const char * tier_off = nullptr;
+    uint32_t n_tier_layers = 0;
+    uint32_t n_own_layers  = 0;
+    if (n_kv_vram_cells == 0) {
+        tier_off = "n_kv_vram_cells is 0"; // not logged
+    } else if (kv_stream_stage_bytes || kv_adaptive_mode) {
+        throw std::runtime_error("tiered KV requires a uniform cache without KV streaming");
+    } else if (tier_cells >= kv_size) {
+        tier_off = "the VRAM cells cover the whole cache";
+    } else if (!offload) {
+        tier_off = "the KV cache is not offloaded";
+    } else if (v_trans) {
+        tier_off = "it needs flash attention (-fa on)";
+    } else if (n_stream > 1) {
+        tier_off = "it needs a unified KV cache (--kv-unified) or one sequence";
+    } else if (is_mla) {
+        tier_off = "MLA caches are not supported";
+    } else if (type_k != type_v) {
+        tier_off = "the K and V cache types are different";
+    } else {
+        // the staging buffers are for one device with one stream
+        std::set<ggml_backend_dev_t> devs;
+        for (uint32_t il = 0; il < n_layer; il++) {
+            if (hparams.has_kv(il) && (!filter || filter(il)) && ggml_backend_dev_type(model.dev_layer(il)) != GGML_BACKEND_DEVICE_TYPE_CPU) {
+                devs.insert(model.dev_layer(il));
+            }
+        }
+        if (devs.size() > 1) {
+            tier_off = "the layers are on more than one device";
+        }
+    }
+    const bool tier_on = tier_off == nullptr;
 
     for (uint32_t il = 0; il < n_layer; il++) {
         if (!hparams.has_kv(il)) {
@@ -574,8 +610,34 @@ llama_kv_cache::llama_kv_cache(
 
                 buft = kv_stream_buft;
                 dev_name = ggml_backend_buft_name(buft);
+            } else if (tier_on) {
+                using tier_fn_t = ggml_backend_buffer_type_t (*)(int, double, int, const char *, const char *);
+                ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+                auto * fn = reg ? (tier_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_tier_buffer_type") : nullptr;
+                const char * dn = ggml_backend_dev_name(dev);
+                int dev_idx = -1;
+                if (dn && strncmp(dn, "CUDA", 4) == 0) {
+                    dev_idx = atoi(dn + 4);
+                }
+                ggml_backend_buffer_type_t tb = nullptr;
+                if (fn && dev_idx >= 0 && n_embd_k_gqa == n_embd_v_gqa) {
+                    // one staging group for each cache: two caches can run at the same time
+                    char group[32];
+                    char tag[16];
+                    snprintf(group, sizeof(group), "kv%p", (void *) this);
+                    snprintf(tag, sizeof(tag), "l%u", il);
+                    tb = fn(dev_idx, (double) tier_cells / (double) kv_size, 2, group, tag);
+                }
+                if (tb) {
+                    tier_bufts[tb] = buft;
+                    buft = tb;
+                    n_tier_layers++;
+                } else {
+                    tier_off = n_embd_k_gqa != n_embd_v_gqa ? "K and V have different sizes" : "the layer is not on a CUDA device with VMM";
+                }
             }
         }
+        n_own_layers++;
 
         LLAMA_LOG_DEBUG("%s: layer %3d: dev = %s\n", __func__, il, dev_name);
 
@@ -716,7 +778,34 @@ llama_kv_cache::llama_kv_cache(
 
     // allocate the tensors and initialize the buffers to avoid NaNs in the padding
     for (auto & [buft, ctx] : ctx_map) {
-        ggml_backend_buffer_t buf = ctxs_bufs.emplace(std::move(ctx), buft, "kv cache");
+        ggml_backend_buffer_t buf;
+        if (ctxs_bufs.no_alloc) {
+            buf = ggml_backend_buft_alloc_buffer(buft, /*size =*/ 0); // dummy buffer
+            for (ggml_tensor * t = ggml_get_first_tensor(ctx.get()); t != nullptr; t = ggml_get_next_tensor(ctx.get(), t)) {
+                t->buffer = buf; // set dummy buffer for KV cache so that the backend scheduler won't try to allocate it
+            }
+        } else {
+            buf = ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), buft); // real buffer
+            const auto it = tier_bufts.find(buft);
+            if (buf && it != tier_bufts.end()) {
+                // the tiered buffer has two equal parts: K must fill the first part and V the second part
+                ggml_tensor * k = ggml_get_first_tensor(ctx.get());
+                ggml_tensor * v = ggml_get_next_tensor(ctx.get(), k);
+                GGML_ASSERT(ggml_nbytes(k) == ggml_nbytes(v));
+                GGML_ASSERT((char *) k->data == (char *) ggml_backend_buffer_get_base(buf));
+                GGML_ASSERT((char *) v->data == (char *) k->data + ggml_backend_buffer_get_size(buf)/2);
+            }
+            if (!buf && it != tier_bufts.end()) {
+                // the whole layer goes in VRAM
+                buf = ggml_backend_alloc_ctx_tensors_from_buft(ctx.get(), it->second);
+                tier_off = "the tiered buffer could not be allocated";
+                n_tier_layers--;
+            }
+        }
+        if (!buf) {
+            throw std::runtime_error("failed to allocate buffer for kv cache");
+        }
+        ctxs_bufs.bufs.emplace_back(std::move(ctx), ggml_backend_buffer_ptr(buf));
 
         LLAMA_LOG_INFO("%s: %10s KV buffer size = %8.2f MiB\n", __func__, ggml_backend_buffer_name(buf), ggml_backend_buffer_get_size(buf)/1024.0/1024.0);
 
@@ -742,6 +831,19 @@ llama_kv_cache::llama_kv_cache(
             }
 
             LLAMA_LOG_INFO("%s: TurboQuant rotation matrices initialized (128x128)\n", __func__);
+        }
+    }
+
+    if (n_kv_vram_cells > 0) {
+        if (n_tier_layers > 0) {
+            LLAMA_LOG_INFO("%s: tiered KV: cells [0, %u) in VRAM, [%u, %u) in host memory (%u of %u layers)\n",
+                    __func__, tier_cells, tier_cells, kv_size, n_tier_layers, n_own_layers);
+        }
+        if (tier_off && n_tier_layers < n_own_layers) {
+            // a cache that fits in the VRAM cells is not a fault
+            llama_log_internal(tier_cells >= kv_size ? GGML_LOG_LEVEL_INFO : GGML_LOG_LEVEL_WARN,
+                    "%s: tiered KV: n_kv_vram_cells = %u is not applied to %u of %u layers: %s\n",
+                    __func__, n_kv_vram_cells, n_own_layers - n_tier_layers, n_own_layers, tier_off);
         }
     }
 
@@ -1239,7 +1341,38 @@ llama_pos llama_kv_cache::seq_pos_max(llama_seq_id seq_id) const {
 }
 
 std::map<ggml_backend_buffer_type_t, size_t> llama_kv_cache::memory_breakdown() const {
-    auto ret = ctxs_bufs.memory_breakdown();
+    std::map<ggml_backend_buffer_type_t, size_t> ret;
+    ggml_backend_buffer_type_t buft_stage = nullptr;
+    size_t                     size_stage = 0;
+    for (const auto & [ctx, buf] : ctxs_bufs) {
+        ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(buf.get());
+
+        size_t size;
+        if (ctxs_bufs.no_alloc) {
+            GGML_ASSERT(ggml_backend_buffer_get_base(buf.get()) == nullptr);
+            size = ggml_backend_alloc_ctx_tensors_from_buft_size(ctx.get(), buft);
+        } else {
+            // GGML_ASSERT(ggml_backend_buffer_get_base(buf.get()) != nullptr); // multi_buffer does not have a defined base
+            size = ggml_backend_buffer_get_size(buf.get());
+        }
+
+        if (tier_bufts.count(buft) > 0) {
+            // tiered KV: only the VRAM head is device memory, the tail is host memory
+            const size_t size_host = size - (size_t) ((double) size*tier_cells/get_size());
+            ret[ggml_backend_cpu_buffer_type()] += size_host;
+            size -= size_host;
+            if (size_host > size_stage) {
+                size_stage = size_host;
+                buft_stage = buft;
+            }
+        }
+        ret[buft] += size;
+    }
+
+    // tiered KV: the VRAM staging buffers of the cache hold the host tail of one layer
+    if (buft_stage) {
+        ret[buft_stage] += size_stage;
+    }
 
     for (const auto & [buft, size] : attn_rot_bufs.memory_breakdown()) {
         ret[buft] += size;

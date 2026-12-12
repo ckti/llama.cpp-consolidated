@@ -433,7 +433,7 @@ extern "C" {
         GGML_TYPE_Q1_0    = 41,
         GGML_TYPE_Q2_0    = 42,
         GGML_TYPE_F8_E4M3 = 43,
-        GGML_TYPE_TURBO2_0 = 144, // TurboQuant 2-bit KV cache: WHT + 2-bit PolarQuant (runtime-only KV type)
+        GGML_TYPE_TURBO2_0 = 146, // TurboQuant 2-bit KV cache: WHT + 2-bit PolarQuant (runtime-only KV type)
         GGML_TYPE_TURBO3_0 = 44, // TurboQuant 3-bit KV cache: WHT + 3-bit PolarQuant (runtime-only KV type)
         GGML_TYPE_TQ3_1S  = 45, // TurboQuant 3-bit weight: WHT-rotated 8-level Lloyd-Max, block_size=32
         GGML_TYPE_TQ4_1S  = 46, // TurboQuant 4-bit weight: WHT-rotated 16-level Lloyd-Max, block_size=32
@@ -445,8 +445,10 @@ extern "C" {
         GGML_TYPE_TURBO6_0 = 52, // TurboQuant 6-bit KV cache: WHT + 6-bit PolarQuant (runtime-only KV type)
         GGML_TYPE_TQ3_4S  = 53, // TQ3_1S indices, 6-bit half-block scales under one fp16 scale, block_size=128
         GGML_TYPE_PQ2_0 = 142,
-        GGML_TYPE_PTQ1_0 = 143,
-        GGML_TYPE_COUNT = 145,
+        GGML_TYPE_PTQ1_0 = 143, // Prism-private ternary, group 128
+        GGML_TYPE_PQ1_0  = 144, // Prism-private Q1_0 codec at group 64
+        GGML_TYPE_PQ2_0M = 145, // Prism min/max (range-scale) Q2_0, group 128, KV-only
+        GGML_TYPE_COUNT   = 147,
     };
 
     // [TAG_GGML_PREC]
@@ -508,6 +510,7 @@ extern "C" {
         GGML_FTYPE_MOSTLY_Q8_CR   = 130, // except 1d tensors
         GGML_FTYPE_MOSTLY_Q5_CR   = 30, // except 1d tensors
         GGML_FTYPE_MOSTLY_Q6_CR   = 31, // except 1d tensors
+        GGML_FTYPE_MOSTLY_PQ1_0 = 144, // except 1d tensors (Prism-private group-64 binary)
     };
 
     // available tensor operations:
