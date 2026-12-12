@@ -848,6 +848,42 @@ static bool rpc_use_hash_cache(const ggml_tensor * tensor, size_t size) {
     return size > HASH_THRESHOLD && tensor->buffer->usage == GGML_BACKEND_BUFFER_USAGE_WEIGHTS;
 }
 
+// The server may have converted a TQ4_1S weight to q8_0, so the buffer can hold
+// q8_0 while the tensor still says TQ4_1S. The alloc size tells which it is.
+static void ggml_backend_rpc_retype_converted_tq4_1s(ggml_backend_buffer_t buffer, ggml_tensor * tensor, size_t offset, size_t size) {
+    if (tensor->type != GGML_TYPE_TQ4_1S) {
+        return;
+    }
+
+    // the server converts only on a full write, so a partial write leaves the
+    // TQ4_1S bytes in place. Checked before the type changes.
+    if (offset != 0 || size != ggml_nbytes(tensor)) {
+        return;
+    }
+
+    const size_t alloc = ggml_backend_buft_get_alloc_size(buffer->buft, tensor);
+
+    // the q8_0 alloc size: n_blocks * sizeof(block_q8_0) plus the q8_0 sized row padding
+    constexpr int64_t row_padding = 512; // MATRIX_ROW_PADDING on the CUDA backends
+    const int64_t qk = ggml_blck_size(GGML_TYPE_Q8_0);
+    const int64_t n_blocks = ggml_nelements(tensor) / qk;
+    size_t expected = (size_t) n_blocks * ggml_row_size(GGML_TYPE_Q8_0, qk);
+    if (tensor->ne[0] % row_padding != 0) {
+        expected += ggml_row_size(GGML_TYPE_Q8_0, row_padding - tensor->ne[0] % row_padding);
+    }
+
+    if (alloc != expected) {
+        return; // the server kept the TQ4_1S bytes
+    }
+
+    tensor->type = GGML_TYPE_Q8_0;
+    tensor->nb[0] = ggml_type_size(GGML_TYPE_Q8_0);
+    tensor->nb[1] = tensor->nb[0] * (tensor->ne[0] / ggml_blck_size(GGML_TYPE_Q8_0));
+    for (int i = 2; i < GGML_MAX_DIMS; i++) {
+        tensor->nb[i] = tensor->nb[i-1] * tensor->ne[i-1];
+    }
+}
+
 static void ggml_backend_rpc_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
     ggml_backend_rpc_buffer_context * ctx = (ggml_backend_rpc_buffer_context *)buffer->context;
     rpc_tensor rpc_tensor = serialize_tensor(tensor);
@@ -864,7 +900,7 @@ static void ggml_backend_rpc_buffer_set_tensor(ggml_backend_buffer_t buffer, ggm
         LOG_DBG2("[%s] tensor: %s, hash: 0x%" PRIx64 ", cache: %s\n", __func__, rpc_log_format_tensor(tensor).c_str(),
                  request->hash, response.result ? "hit" : "miss");
         if (response.result) {
-            // the server has the same data, no need to send it
+            ggml_backend_rpc_retype_converted_tq4_1s(buffer, tensor, offset, size);
             return;
         }
         // the server has no cache entry for this tensor - ask it to save one
@@ -873,6 +909,7 @@ static void ggml_backend_rpc_buffer_set_tensor(ggml_backend_buffer_t buffer, ggm
     size_t input_size;
     auto input = serialize_set_tensor(rpc_tensor, cache_flag, offset, data, size, input_size);
     ctx->dispatcher->send(RPC_CMD_SET_TENSOR, input, input_size);
+    ggml_backend_rpc_retype_converted_tq4_1s(buffer, tensor, offset, size);
 }
 
 static void ggml_backend_rpc_buffer_set_tensor_2d(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data,
@@ -1043,6 +1080,8 @@ static size_t ggml_backend_rpc_buffer_type_get_alloc_size(ggml_backend_buffer_ty
 
     // See comments in init_tensor.
     rpc_get |= ggml_is_quantized(tensor->type) && (tensor->ne[0] % 512 != 0) && (tensor->view_src == nullptr);
+
+    rpc_get |= tensor->type == GGML_TYPE_TQ4_1S;
 
     // [TAG_ALLOC_SIZE_EXPAND]
     // ops that may require additional memory for fleeting data on certain backends

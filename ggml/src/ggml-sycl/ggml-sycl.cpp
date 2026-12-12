@@ -9239,6 +9239,7 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
             case GGML_TYPE_TURBO4_0:
             case GGML_TYPE_TURBO5_0:
             case GGML_TYPE_TURBO6_0:
+            case GGML_TYPE_TQ3_4S:
             case GGML_TYPE_TQ3_1S:
             case GGML_TYPE_TQ4_1S:
             case GGML_TYPE_Q8_CR:

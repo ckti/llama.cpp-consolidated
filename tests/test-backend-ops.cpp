@@ -2822,7 +2822,7 @@ struct test_set_rows : public test_case {
             err_estimate /= 0.25f*float(ne[0] * r * ne[2]*nr23[0] * ne[3]*nr23[1]);
             return err_estimate;
         }
-        if (type_dst == GGML_TYPE_TQ3_1S || type_dst == GGML_TYPE_TQ4_1S) {
+        if (type_dst == GGML_TYPE_TQ3_1S || type_dst == GGML_TYPE_TQ4_1S || type_dst == GGML_TYPE_TQ3_4S) {
             // Reduction order matters; both TurboQuant weight types have a
             // 32-element WHT inside the dot product which amplifies fp
             // reduction differences slightly.
@@ -11729,7 +11729,7 @@ static const ggml_type all_types[] = {
     GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
     GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M,
     GGML_TYPE_IQ4_NL, GGML_TYPE_IQ3_S, GGML_TYPE_IQ4_XS,
-    GGML_TYPE_TQ3_1S, GGML_TYPE_TQ4_1S,
+    GGML_TYPE_TQ3_1S, GGML_TYPE_TQ4_1S, GGML_TYPE_TQ3_4S,
 };
 
 static const ggml_type base_types[] = {
@@ -13654,13 +13654,57 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32, 4, 2, false, 64, 1, 3*ggml_blck_size(type_a)));
     }
 
+    // TQ3_4S dense MUL_MAT: n <= 8 runs the fused decode kernels (n >= 3 on the two-rows-per-warp
+    // variant), n = 64 the MMQ or dequantize + f16 matmul path.
+    for (int k : { 1536, 2560 }) {
+        for (int m : { 256, 2048 }) {
+            for (int n : { 1, 3, 8, 64 }) {
+                test_cases.emplace_back(new test_mul_mat(GGML_TYPE_TQ3_4S, GGML_TYPE_F32, m, n, k, {1, 1}, {1, 1}));
+            }
+        }
+    }
+
+    // TQ3_1S / TQ4_1S: odd m at n = 3..8, so the last warp of the two-row decode kernels owns one
+    // real row and one past the end. Not m = 1: with 3-8 outputs the int8 activation rounding
+    // alone can exceed the NMSE threshold.
+    for (ggml_type type_a : { GGML_TYPE_TQ3_1S, GGML_TYPE_TQ4_1S }) {
+        for (int m : { 5, 33, 65 }) {
+            for (int n = 3; n <= 8; n++) {
+                test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32, m, n, 256, {1, 1}, {1, 1}));
+            }
+        }
+    }
+
+    // TQ weight against a src1 with batch dims. A hybrid model's GDN output projection takes
+    // [K, n_seq_tokens, n_seqs], so with several sequences in one ubatch the other sequences sit
+    // in ne[2]. nr = {s, 1} gives a 2D weight and src1 [K, n, s, 1]; n*s spans both sides of the
+    // fused decode limit (MMVQ_MAX_BATCH_SIZE columns). TQ4_1S needs GGML_TQ_NATIVE=1 to stay
+    // TQ4_1S on the device.
+    for (ggml_type type_a : {GGML_TYPE_TQ3_1S, GGML_TYPE_TQ4_1S}) {
+        for (int n : {1, 3, 8}) {
+            for (int s : {2, 3}) {
+                test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32, 256, n, 512, {1, 1}, {s, 1}));
+            }
+        }
+        test_cases.emplace_back(new test_mul_mat(type_a, GGML_TYPE_F32, 256, 1, 512, {1, 1}, {2, 2}));
+    }
+
+    // TQ3_4S at Qwen3.8-Flash-Next's expert shapes: 512 experts, gate/up [2560 x 640] and down
+    // [640 x 2560]. A 640-value row is five 128-value super-blocks, so the MMQ prefill tile, which
+    // covers two super-blocks, runs one past the end of every row; n spans the decode matvec,
+    // the speculative batch widths and prefill.
+    for (int n : {1, 3, 9, 32, 512}) {
+        test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_TQ3_4S, GGML_TYPE_F32, 512, 8, false,  640, n, 2560)); // gate/up
+        test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_TQ3_4S, GGML_TYPE_F32, 512, 8, false, 2560, n,  640)); // down
+    }
+
     // TurboQuant MUL_MAT_ID. TQ3_1S/TQ4_1S are in all_types but not base_types, so the
     // two cases above are their only MUL_MAT_ID coverage and the rich sweep below never
     // reaches them. Cover both sides of the n <= 8 threshold that
     // ggml_vk_use_mul_mat_vec_id() splits on (mul_mat_vec_id vs mul_mm_id), several
     // n_used counts, and broadcast -- which exercises the expert-index wrap that a
     // single non-broadcast case never touches.
-    for (ggml_type type_a : {GGML_TYPE_TQ3_1S, GGML_TYPE_TQ4_1S}) {
+    for (ggml_type type_a : {GGML_TYPE_TQ3_1S, GGML_TYPE_TQ4_1S, GGML_TYPE_TQ3_4S}) {
         for (int n_used : {1, 2, 4}) {
             for (bool b : {false, true}) {
                 for (int n : {1, 4, 8, 9, 17, 32}) {
@@ -13676,7 +13720,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     // counts in the hundreds change how the routing is built and how few slots each expert
     // gets, and n spans both sides of MMVQ_MAX_BATCH_SIZE so this covers the decode matvec and
     // the MMQ prefill path rather than only one of them.
-    for (ggml_type type_a : {GGML_TYPE_TQ3_1S, GGML_TYPE_TQ4_1S}) {
+    for (ggml_type type_a : {GGML_TYPE_TQ3_1S, GGML_TYPE_TQ4_1S, GGML_TYPE_TQ3_4S}) {
         for (int n : {1, 9, 32}) {
             test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32, 256, 8, false,  512, n, 2048)); // gate/up
             test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32, 256, 8, false, 2048, n,  512)); // down

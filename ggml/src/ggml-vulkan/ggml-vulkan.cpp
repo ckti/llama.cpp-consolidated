@@ -15664,6 +15664,7 @@ static bool ggml_backend_vk_device_supports_op(ggml_backend_dev_t dev, const ggm
             case GGML_TYPE_TURBO4_0:
             case GGML_TYPE_TURBO5_0:
             case GGML_TYPE_TURBO6_0:
+            case GGML_TYPE_TQ3_4S:
             case GGML_TYPE_TQ3_1S:
             case GGML_TYPE_TQ4_1S:
             case GGML_TYPE_Q8_CR:

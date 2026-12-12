@@ -1561,6 +1561,7 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
             case GGML_TYPE_TURBO4_0:
             case GGML_TYPE_TURBO5_0:
             case GGML_TYPE_TURBO6_0:
+            case GGML_TYPE_TQ3_4S:
             case GGML_TYPE_TQ3_1S:
             case GGML_TYPE_TQ4_1S:
             case GGML_TYPE_Q8_CR:
