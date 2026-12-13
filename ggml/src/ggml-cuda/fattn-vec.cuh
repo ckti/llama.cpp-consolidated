@@ -917,20 +917,22 @@ void ggml_cuda_flash_attn_ext_vec_partial_case_impl(
     const dim3 threads(WARP_SIZE, nwarps, 1);
     const ggml_cuda_kernel_launch_params launch_params(blocks, threads, 0, ctx.stream());
     ggml_cuda_kernel_launch(kernel, launch_params,
-        (const char *) Q->data,
+        (const float2 *) Q->data,
         (const char *) K->data,
         (const char *) V->data,
-        mask ? (const char *) mask->data : nullptr,
-        nullptr,
-        nullptr,
-        partial_dst,
-        partial_meta,
+        mask ? (const half *) mask->data : nullptr,
+        nullptr, nullptr, nullptr,
+        partial_dst, partial_meta,
         scale, max_bias, m0, m1, n_head_log2, logit_softcap,
-        Q->ne[0], ne01, Q->ne[2], Q->ne[3], Q->nb[1], Q->nb[2], Q->nb[3],
-        K->ne[0], K->ne[1], K->ne[2], K->ne[3], K->nb[1], K->nb[2], K->nb[3],
-        V->nb[1], V->nb[2], V->nb[3],
+        Q->ne[0], ne01, Q->ne[2], Q->ne[3],
+        int32_t(Q->nb[1]/sizeof(float2)), int32_t(Q->nb[2]/sizeof(float2)), int32_t(Q->nb[3]/sizeof(float2)),
+        K->ne[0], K->ne[1], K->ne[2], K->ne[3], int32_t(K->nb[1]), int32_t(K->nb[2]), int64_t(K->nb[3]),
+        int32_t(V->nb[1]), int32_t(V->nb[2]), int64_t(V->nb[3]),
         mask ? mask->ne[1] : 0, mask ? mask->ne[2] : 0, mask ? mask->ne[3] : 0,
-        mask ? mask->nb[1] : 0, mask ? mask->nb[2] : 0, mask ? mask->nb[3] : 0);
+        mask ? int32_t(mask->nb[1]/sizeof(half)) : 0,
+        mask ? int64_t(mask->nb[2]/sizeof(half)) : 0,
+        mask ? int64_t(mask->nb[3]/sizeof(half)) : 0,
+        fattn_bias_indexed{});
     CUDA_CHECK(cudaGetLastError());
 }
 
