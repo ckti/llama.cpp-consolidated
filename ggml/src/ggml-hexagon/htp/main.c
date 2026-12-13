@@ -966,12 +966,14 @@ static int execute_op(struct htp_ops_context * octx) {
         case HTP_OP_SUB:
         case HTP_OP_DIV:
         case HTP_OP_ADD_ID:
+        case HTP_OP_MUL_ID:
             return op_binary(octx);
 
         case HTP_OP_NORM:
         case HTP_OP_RMS_NORM:
         case HTP_OP_RMS_NORM_MUL:
         case HTP_OP_RMS_NORM_MUL_ADD:
+        case HTP_OP_RMS_NORM_MUL_GLU:
         case HTP_OP_SCALE:
         case HTP_OP_CLAMP:
         case HTP_OP_LEAKY_RELU:
@@ -1097,6 +1099,9 @@ static int execute_op(struct htp_ops_context * octx) {
 
         case HTP_OP_DSV4_HC_POST:
             return op_dsv4_hc_post(octx);
+
+        case HTP_OP_DSV4_HC_COMB:
+            return op_dsv4_hc_comb(octx);
 
         case HTP_OP_CONCAT:
             return op_concat(octx);
@@ -1336,11 +1341,10 @@ static void process_opbatch(struct htp_context * ctx, const struct htp_opbatch_r
     const uint32_t t_size = sizeof(struct htp_tensor)    * n_tens;
     const uint32_t o_size = sizeof(struct htp_op_desc)   * n_ops;
     const uint32_t p_size = sizeof(struct htp_prof_desc) * n_ops;
-    const uint64_t tr_size       = (uint64_t) ctx->n_threads * req->n_traces * sizeof(struct htp_trace_desc);
-    const uint64_t required_size = (uint64_t) b_size + t_size + o_size + p_size + tr_size;
+    const uint32_t tr_size = ctx->n_threads * req->n_traces * sizeof(struct htp_trace_desc);
 
-    if (dbuf->size < required_size) {
-        FARF(ERROR, "invalid opbatch memory block size %u (req %llu)", dbuf->size, (unsigned long long) required_size);
+    if (dbuf->size < b_size + t_size + o_size + p_size + tr_size) {
+        FARF(ERROR, "invalid opbatch memory block size %u (req %u)", dbuf->size, b_size + t_size + o_size + p_size + tr_size);
         return;
     }
 

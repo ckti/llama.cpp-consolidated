@@ -34,7 +34,7 @@ static __global__ void k_moe_excl_scan(const int32_t * __restrict__ in, int32_t 
 // (the ids_from_sorted inverse restores each token's position after the GEMM).
 static __global__ void k_moe_scatter(const char * __restrict__ ids, int n_slots, int n_used, int ne11, int n_experts,
                                      size_t nb0, size_t nb1,
-                                     const int32_t * __restrict__ offsets, int32_t * __restrict__ fill,
+                                     const int32_t * __restrict__ offsets, const int32_t * __restrict__ counts, int32_t * __restrict__ fill,
                                      int32_t * __restrict__ to_sorted, int32_t * __restrict__ from_sorted) {
     const int slot = blockIdx.x * blockDim.x + threadIdx.x;
     if (slot >= n_slots) return;
@@ -43,7 +43,10 @@ static __global__ void k_moe_scatter(const char * __restrict__ ids, int n_slots,
     const int e = *(const int32_t *)(ids + (size_t)i12 * nb1 + (size_t)iex * nb0);
     // Same OOB guard as the histogram: offsets[e]/fill[e] and the derived write would be
     // out of bounds for a malformed expert index. Well-formed ids never trip this.
-    if (e < 0 || e >= n_experts) return;
+    if (e < 0 || e >= n_experts) {
+        from_sorted[slot] = offsets[n_experts - 1] + counts[n_experts - 1];
+        return;
+    }
     const int pos = offsets[e] + atomicAdd(&fill[e], 1);
     to_sorted[pos]    = i12 * ne11 + (iex % ne11);  // matches host: i12*ne11 + iex%ne11
     from_sorted[slot] = pos;
@@ -71,7 +74,7 @@ void ggml_cuda_moe_build_sorted_ids(
 
     k_moe_scatter<<<g_slots, TPB, 0, stream>>>(
         (const char *)ids, n_slots, n_expert_used, ne11, ne02, ids_nb0, ids_nb1,
-        scratch_offsets, scratch_fill, ids_to_sorted, ids_from_sorted);
+        scratch_offsets, tokens_per_expert_dev, scratch_fill, ids_to_sorted, ids_from_sorted);
 
     CUDA_CHECK(cudaGetLastError());
 }

@@ -6,7 +6,7 @@ The project differentiates between 3 levels of contributors:
 - Collaborators (Triage): people with significant contributions, who may be responsible for some parts of the code, and are expected to maintain and review contributions for the code they own
 - Maintainers: responsible for reviewing and merging PRs, after approval from the code owners
 
-# AI Usage Policy
+# AI Usage
 
 > [!IMPORTANT]
 >
@@ -23,6 +23,8 @@ If AI is used to generate any portion of the code, contributors must adhere to t
 3. Perform a comprehensive manual review prior to submitting the pull request. A proper code review usually takes something like one hour per 200-400 LOC and you should be spending **at least that much time on code review alone**.
 4. Be prepared to explain every line of code you submit when asked about it by a maintainer.
 
+If you use AI tools, see [AGENTS.md](AGENTS.md).
+
 # Pull requests (for contributors & collaborators)
 
 ### Before you start
@@ -30,6 +32,7 @@ If AI is used to generate any portion of the code, contributors must adhere to t
 - Search for existing discussions and PRs first - duplicates will likely be closed without questions.
 - Features must begin with an issue, not a PR - let interest accumulate before writing code; niche features may only land as an example/tool, or on a private fork.
 - New CLI or public API additions carry a **higher bar** than internal changes - justify why an existing mechanism doesn't suffice.
+  - Do not submit trivial fixes (e.g. typos, formatting changes)
 
 ### Preparing your PR
 

@@ -16,7 +16,7 @@
 #include "hvx-quant.h"
 #include "hvx-fa-kernels.h"
 #include "hmx-utils.h"
-#include "hmx-fa-kernels.h"
+#include "hmx-fa-fp16-kernels.h"
 #include "hmx-queue.h"
 
 #include "lightning-indexer-ops.h"
@@ -619,9 +619,9 @@ static void lid_compute_thread(const htp_thread_t * th, unsigned int nth, unsign
     const uint32_t nbm1 = m->nb[1];
     const uint32_t nb1  = dst->nb[1];
 
-    const dma_addr_t k_base = k->data + (uint64_t) lctx->is * k->nb[3];
-    const dma_addr_t m_base = m->data + (uint64_t) lctx->t0 * nbm1 + (uint64_t) lctx->im3 * m->nb[3];
-    const dma_addr_t d_base = dst->data + (uint64_t) lctx->t0 * nb1 + (uint64_t) lctx->is * dst->nb[3];
+    const dma_addr_t k_base = k->data   + lctx->is  * k->nb[3];
+    const dma_addr_t m_base = m->data   + lctx->t0  * nbm1 + lctx->im3 * m->nb[3];
+    const dma_addr_t d_base = dst->data + lctx->t0  * nb1  + lctx->is  * dst->nb[3];
 
     uint8_t * spad_k = lctx->spad_k + ith * HTP_LID_N_BUF * L->size_k_buf;
     uint8_t * spad_m = lctx->spad_m + ith * HTP_LID_N_BUF * L->size_m_buf;
@@ -958,20 +958,16 @@ static uint32_t lid_hmx_in(const struct htp_lid_hmx_context * hctx, const htp_th
         const uint32_t rb = MIN(r1, seg[i].x0 + seg[i].nv);
         if (ra < rb) {
             if (push) {
-                dma_queue_push(dma_q,
-                               dma_make_data(hctx->k_raw[g % 2] + ra * L->size_k_raw_row,
-                                             k->data + (uint64_t) S.is * k->nb[3] +
-                                                 ((uint64_t) seg[i].kv0 + ra - seg[i].x0) * k->nb[2]),
+                dma_queue_push(dma_q, dma_make_data(hctx->k_raw[g % 2] + ra * L->size_k_raw_row,
+                                                    k->data + S.is * k->nb[3] + (seg[i].kv0 + ra - seg[i].x0) * k->nb[2]),
                                L->size_k_raw_row, k->nb[2], k_row_size, rb - ra);
             }
             n++;
         }
         if (ta < tb) {
             if (push) {
-                dma_queue_push(dma_q,
-                               dma_make_data(hctx->m[g % 4] + ta * L->size_m_row + seg[i].x0 * sizeof(__fp16),
-                                             m->data + (uint64_t) S.im3 * m->nb[3] + ((uint64_t) S.t0 + ta) * m->nb[1] +
-                                                 (uint64_t) seg[i].kv0 * sizeof(__fp16)),
+                dma_queue_push(dma_q, dma_make_data(hctx->m[g % 4] + ta * L->size_m_row + seg[i].x0 * sizeof(__fp16),
+                                                    m->data + S.im3 * m->nb[3] + (S.t0 + ta) * m->nb[1] + seg[i].kv0 * sizeof(__fp16)),
                                L->size_m_row, m->nb[1], seg[i].nv * sizeof(__fp16), tb - ta);
             }
             n++;
@@ -1251,9 +1247,8 @@ static __attribute__((noinline)) void lid_hmx_extract(const struct htp_lid_hmx_c
 
         const struct lid_hmx_set S = hctx->sets[seg[i].set];
         dma_queue_push(th->dma_q,
-                       dma_make_data(dst->data + (uint64_t) S.is * dst->nb[3] + ((uint64_t) S.t0 + ta) * dst->nb[1] +
-                                         (uint64_t) seg[i].kv0 * sizeof(float),
-                                     o_buf + (size_t) ta * L->size_o_row + (size_t) seg[i].x0 * sizeof(float)),
+                       dma_make_data(dst->data + S.is * dst->nb[3] + (S.t0 + ta) * dst->nb[1] + seg[i].kv0 * sizeof(float),
+                                     o_buf + ta * L->size_o_row + seg[i].x0 * sizeof(float)),
                        dst->nb[1], L->size_o_row, seg[i].nv * sizeof(float), tb - ta);
     }
 
@@ -1274,7 +1269,20 @@ static inline uint32_t lid_hmx_n_out(const struct htp_lid_hmx_context * hctx, ui
 
 static __attribute__((noinline)) void lid_hmx_q_chunk(const struct htp_lid_hmx_context * hctx, const htp_thread_t * th, uint32_t ith, uint32_t nth);
 
-// Pipeline stage g (HMX runs block g meanwhile): prep block g + 1, extract block g - 1
+// Prologue (g = -1): prefetch block 1 and prep block 0 before HMX starts.
+static void lid_hmx_prologue(const struct htp_lid_hmx_context * hctx, const htp_thread_t * th, uint32_t ith, uint32_t nth) {
+    const int32_t n = (int32_t) hctx->n_blocks;
+    if (1 < n) {
+        lid_hmx_push_in(hctx, th, ith, nth, 1);
+    }
+    if (0 < n) {
+        htp_trace_event_start(th->trace, HTP_TRACE_EVT_HVX_W_PREP, 0);
+        lid_hmx_prep_k(hctx, ith, nth, 0);
+        htp_trace_event_stop(th->trace, HTP_TRACE_EVT_HVX_W_PREP, 0);
+    }
+}
+
+// Steady-state pipeline stage g in [0, n - 1] (HMX runs block g meanwhile): prep block g + 1, extract block g - 1.
 static void lid_hmx_stage(const struct htp_lid_hmx_context * hctx, const htp_thread_t * th, uint32_t ith, uint32_t nth) {
     const int32_t g = hctx->g;
     const int32_t n = (int32_t) hctx->n_blocks;
@@ -1290,7 +1298,7 @@ static void lid_hmx_stage(const struct htp_lid_hmx_context * hctx, const htp_thr
     if (lag == 3 && g - 3 >= 0) {
         n_pop += lid_hmx_n_out(hctx, ith, nth, g - 3);
     }
-    if (g >= 0 && g + 1 < n) {
+    if (g + 1 < n) {
         n_pop += lid_hmx_in(hctx, th, ith, nth, g + 1, false);
     }
     if (lag == 2 && g - 2 >= 0) {
@@ -1300,7 +1308,7 @@ static void lid_hmx_stage(const struct htp_lid_hmx_context * hctx, const htp_thr
         dma_queue_pop(dma_q);
     }
 
-    if (hctx->nx_on && g >= 0) {
+    if (hctx->nx_on) {
         htp_trace_event_start(tr, HTP_TRACE_EVT_HVX_A_PREP, (uint16_t) g);
         lid_hmx_q_chunk(hctx, th, ith, nth);
         htp_trace_event_stop(tr, HTP_TRACE_EVT_HVX_A_PREP, (uint16_t) g);
@@ -1316,19 +1324,34 @@ static void lid_hmx_stage(const struct htp_lid_hmx_context * hctx, const htp_thr
     if (g - 1 >= 0) {
         lid_hmx_extract(hctx, th, ith, nth, g - 1);
     }
-    if (g == n) {
-        uint32_t n_tail = lid_hmx_n_out(hctx, ith, nth, n - 1);
-        if (lag == 3 && n >= 2) {
-            n_tail += lid_hmx_n_out(hctx, ith, nth, n - 2);
-        }
-        for (uint32_t i = 0; i < n_tail; ++i) {
-            dma_queue_pop(dma_q);
-        }
-    }
 }
 
 static void lid_hmx_stage_thread(const htp_thread_t * th, unsigned int nth, unsigned int ith, void * data) {
     lid_hmx_stage((const struct htp_lid_hmx_context *) data, th, ith, nth);
+}
+
+// Epilogue (g = n): drain older outputs, prep final next-run Q chunk if enabled, extract last block, flush DMA.
+static void lid_hmx_epilogue_thread(const htp_thread_t * th, unsigned int nth, unsigned int ith, void * data) {
+    const struct htp_lid_hmx_context * hctx = (const struct htp_lid_hmx_context *) data;
+    const int32_t                      n    = (int32_t) hctx->n_blocks;
+    dma_queue *                        dma_q = th->dma_q;
+
+    if (hctx->nx_on) {
+        dma_queue_flush(dma_q);
+        htp_trace_event_start(th->trace, HTP_TRACE_EVT_HVX_A_PREP, (uint16_t) n);
+        lid_hmx_q_chunk(hctx, th, ith, nth);
+        htp_trace_event_stop(th->trace, HTP_TRACE_EVT_HVX_A_PREP, (uint16_t) n);
+    } else if (n - 3 >= 0) {
+        const uint32_t n_pop = lid_hmx_n_out(hctx, ith, nth, n - 3);
+        for (uint32_t i = 0; i < n_pop; ++i) {
+            dma_queue_pop(dma_q);
+        }
+    }
+
+    if (n > 0) {
+        lid_hmx_extract(hctx, th, ith, nth, n - 1);
+    }
+    dma_queue_flush(dma_q);
 }
 
 // Push the Q rows of channel tile c of set S, one DMA per token. Returns the number of DMA descriptors.
@@ -1643,7 +1666,20 @@ static void lid_hmx_qprep_thread(const htp_thread_t * th, unsigned int nth, unsi
 
     htp_trace_event_start(tr, HTP_TRACE_EVT_HVX_A_PREP, (uint16_t) gc0);
 
-    for (uint32_t gc = first; gc < gc1; ++gc) {
+    // Prologue: process first Q tile while block-0 K/mask DMAs land, then pop block-0 DMAs.
+    if (first < gc1) {
+        const uint32_t           set  = fastdiv(first, div_n_ch);
+        const uint32_t           c    = first - set * L->n_ch;
+        const struct lid_hmx_set S    = hctx->sets[set];
+        const uint32_t           slot = lid_hmx_slot(hctx, hctx->qbuf, set);
+        hctx->q_scg(hctx, slot, &S, c, w_set[set]);
+        hctx->q_tiles(hctx, slot, &S, c, qs, qh);
+    }
+    for (uint32_t i = 0; i < n_in; ++i) {
+        dma_queue_pop(dma_q);
+    }
+
+    for (uint32_t gc = first + 1; gc < gc1; ++gc) {
         const uint32_t           set = fastdiv(gc, div_n_ch);
         const uint32_t           c   = gc - set * L->n_ch;
         const struct lid_hmx_set S   = hctx->sets[set];
@@ -1651,11 +1687,7 @@ static void lid_hmx_qprep_thread(const htp_thread_t * th, unsigned int nth, unsi
             continue;
         }
 
-        uint32_t n_q = 0;
-        if (gc != first) {
-            n_q  = lid_hmx_push_q(hctx, dma_q, qs, &S, c) + n_in;
-            n_in = 0;
-        }
+        const uint32_t n_q = lid_hmx_push_q(hctx, dma_q, qs, &S, c);
 
         // scales and G while the Q rows land
         const uint32_t slot = lid_hmx_slot(hctx, hctx->qbuf, set);
@@ -1670,14 +1702,10 @@ static void lid_hmx_qprep_thread(const htp_thread_t * th, unsigned int nth, unsi
 
     htp_trace_event_stop(tr, HTP_TRACE_EVT_HVX_A_PREP, (uint16_t) gc0);
 
-    for (uint32_t i = 0; i < n_in; ++i) {
-        dma_queue_pop(dma_q);
-    }
-
-    lid_hmx_stage(hctx, th, ith, nth);
+    lid_hmx_prologue(hctx, th, ith, nth);
 }
 
-// Run start when its Q was prepped in the previous run: block 0 K and mask, then stage -1
+// Run start when its Q was prepped in the previous run: block 0 K and mask, then prologue
 static void lid_hmx_first_thread(const htp_thread_t * th, unsigned int nth, unsigned int ith, void * data) {
     const struct htp_lid_hmx_context * hctx = (const struct htp_lid_hmx_context *) data;
 
@@ -1685,7 +1713,7 @@ static void lid_hmx_first_thread(const htp_thread_t * th, unsigned int nth, unsi
     for (uint32_t i = 0; i < n_in; ++i) {
         dma_queue_pop(th->dma_q);
     }
-    lid_hmx_stage(hctx, th, ith, nth);
+    lid_hmx_prologue(hctx, th, ith, nth);
 }
 
 static int lid_hmx_run(struct htp_ops_context * octx, const struct htp_lid_kernel_params * kparams) {
@@ -1834,7 +1862,7 @@ static int lid_hmx_run(struct htp_ops_context * octx, const struct htp_lid_kerne
         // last stage only extracts; with one token only thread 0 has work (same token split for nth 1)
         hctx.g = n;
         const uint32_t n_last = hctx.nt_run == 1 && !hctx.nx_on ? 1 : n_hvx;
-        work_queue_run(octx->ctx->hvx_queue, lid_hmx_stage_thread, &hctx, n_last);
+        work_queue_run(octx->ctx->hvx_queue, lid_hmx_epilogue_thread, &hctx, n_last);
     }
 
     return HTP_STATUS_OK;
