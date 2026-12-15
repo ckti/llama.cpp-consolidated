@@ -1710,7 +1710,8 @@ ggml_backend_buffer_type_t ggml_backend_cuda_phase_arena_buffer_type(
 // attention op whose K/V range reaches the host tail copies the used host rows into staging with the copy
 // engine and reads the all-VRAM alias (ggml_cuda_tier_stage). GGML_CUDA_KV_TIER_STAGING=0 disables it.
 // The tiered buffers of one device and group (one KV cache) share the staging buffers: their ops must run one at a time, on one stream.
-#if defined(GGML_USE_VMM) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+// Host-backed cuMemCreate allocations require CUDA 12.0 or newer.
+#if defined(GGML_USE_VMM) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDA_VERSION >= 12000
 struct ggml_cuda_tier_entry {
     int         device;
     CUdeviceptr va, va2;
@@ -1986,7 +1987,7 @@ void * ggml_cuda_tier_stage(int device, const void * ptr, size_t nbytes, cudaStr
 
 static ggml_backend_buffer_t ggml_backend_cuda_tier_alloc(ggml_backend_buffer_type_t buft, size_t size) {
     GGML_UNUSED(size);
-    GGML_LOG_ERROR("%s: tiered buffers need CUDA VMM (build without GGML_CUDA_NO_VMM)\n", __func__);
+    GGML_LOG_WARN("%s: tiered buffers are unavailable with this CUDA build\n", __func__);
     GGML_UNUSED(buft);
     return nullptr;
 }
