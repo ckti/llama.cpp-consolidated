@@ -328,24 +328,22 @@ struct common_speculative_impl {
     virtual void set_state(llama_seq_id /*seq_id*/, const std::vector<uint8_t> & /*data*/) {}
 };
 
-// the DSpark drafter keeps a raw llama_batch: its context features are staged out of band
-static void spec_llama_batch_clear(llama_batch & batch) {
-    batch.n_tokens = 0;
+// the DSpark drafter keeps an extended batch: its context features are staged out of band
+static void spec_llama_batch_clear(llama_batch_ext * batch) {
+    llama_batch_ext_clear(batch);
 }
 
-static void spec_llama_batch_add(llama_batch & batch, llama_token id, llama_pos pos,
+static void spec_llama_batch_add(llama_batch_ext * batch, llama_token id, llama_pos pos,
         const std::vector<llama_seq_id> & seq_ids, bool logits) {
-    GGML_ASSERT(batch.seq_id[batch.n_tokens] && "llama_batch size exceeded");
+    GGML_ASSERT(!seq_ids.empty());
 
-    batch.token   [batch.n_tokens] = id;
-    batch.pos     [batch.n_tokens] = pos;
-    batch.n_seq_id[batch.n_tokens] = seq_ids.size();
-    for (size_t i = 0; i < seq_ids.size(); ++i) {
-        batch.seq_id[batch.n_tokens][i] = seq_ids[i];
+    const int32_t idx = llama_batch_ext_add_token(batch, seq_ids[0], id);
+    GGML_ASSERT(idx >= 0 && "llama_batch_ext size or token limit exceeded");
+    for (size_t i = 1; i < seq_ids.size(); ++i) {
+        GGML_ASSERT(llama_batch_ext_add_seq(batch, idx, seq_ids[i]));
     }
-    batch.logits  [batch.n_tokens] = logits;
-
-    batch.n_tokens++;
+    GGML_ASSERT(llama_batch_ext_set_pos(batch, idx, &pos));
+    GGML_ASSERT(llama_batch_ext_set_output_logits(batch, idx, logits));
 }
 
 struct common_speculative_impl_draft_dspark_standalone : public common_speculative_impl {
@@ -384,8 +382,7 @@ struct common_speculative_impl_draft_dspark_standalone : public common_speculati
                                                                                             dspark_markov_metal_free };
 #endif
 
-    llama_batch batch;  // ctx_dft batch; no embd channel -- context features are
-                        // staged out-of-band via llama_set_dspark_ctx, not batch.embd
+    llama_batch_ext_ptr batch; // ctx_dft batch; context features are staged out-of-band via llama_set_dspark_ctx
 
     // --- per-seq persistent state --------------------------------------
     // Absolute end of committed draft context, not the number of resident rows.
@@ -596,8 +593,7 @@ struct common_speculative_impl_draft_dspark_standalone : public common_speculati
         i_batch_beg.assign(n_seq, -1);
         i_batch_end.assign(n_seq, -1);
 
-        const int32_t n_b      = (int32_t) llama_n_batch(ctx_dft);
-        batch                  = llama_batch_init(/* n_tokens = */ n_b, /* embd = */ 0, /* n_seq_max = */ 1);
+        batch.reset(llama_batch_ext_init(ctx_dft));
         llama_seq_id attaching = 0;
         try {
             for (; attaching < (llama_seq_id) graph_samplers.size(); ++attaching) {
@@ -610,7 +606,6 @@ struct common_speculative_impl_draft_dspark_standalone : public common_speculati
             for (llama_seq_id seq = 0; seq <= attaching && seq < (llama_seq_id) graph_samplers.size(); ++seq) {
                 llama_set_sampler(ctx_dft, seq, nullptr);
             }
-            llama_batch_free(batch);
             throw;
         }
         if (!graph_samplers.empty()) {
@@ -624,7 +619,6 @@ struct common_speculative_impl_draft_dspark_standalone : public common_speculati
         }
         LOG_INF("dspark: correction_calls=%lld correction_wall_us=%lld\n", (long long) markov_calls,
                 (long long) markov_time_us);
-        llama_batch_free(batch);
     }
 
     void begin(llama_seq_id seq_id, const llama_tokens & /*prompt*/) override {
@@ -788,17 +782,17 @@ struct common_speculative_impl_draft_dspark_standalone : public common_speculati
                 const int64_t chunk_end = L + offset + count;
                 llama_set_dspark_ctx(ctx_dft, feat.data() + (skip + offset) * n_embd_cap, count, n_embd_cap,
                                      pos.data() + skip + offset);
-                spec_llama_batch_clear(batch);
+                spec_llama_batch_clear(batch.get());
                 for (int64_t i = 0; i < count; ++i) {
-                    spec_llama_batch_add(batch, 0, (llama_pos) (L + offset + i), { seq_id }, false);
+                    spec_llama_batch_add(batch.get(), 0, (llama_pos) (L + offset + i), { seq_id }, false);
                 }
                 // Context K/V depend only on target features. Intermediate block outputs are discarded.
-                spec_llama_batch_add(batch, dp.id_last, (llama_pos) chunk_end, { seq_id }, true);
+                spec_llama_batch_add(batch.get(), dp.id_last, (llama_pos) chunk_end, { seq_id }, true);
                 for (int32_t k = 1; k < draft_rows; ++k) {
-                    spec_llama_batch_add(batch, mask_token_id, (llama_pos) (chunk_end + k), { seq_id },
+                    spec_llama_batch_add(batch.get(), mask_token_id, (llama_pos) (chunk_end + k), { seq_id },
                                      !correction_prefix || k < correction_rows);
                 }
-                const int32_t rc = llama_decode(ctx_dft, batch);
+                const int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
                 llama_set_dspark_ctx(ctx_dft, nullptr, 0, 0, nullptr);
                 if (rc != 0) {
                     throw std::runtime_error("dspark: chunk decode failed");
