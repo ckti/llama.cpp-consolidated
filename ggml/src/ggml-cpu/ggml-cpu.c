@@ -1756,8 +1756,6 @@ static void ggml_compute_forward_mul_mat_id_one_chunk(
 
     GGML_TENSOR_BINARY_OP_LOCALS
 
-    const enum ggml_type type = src0->type;
-
     ggml_vec_dot_t const vec_dot      = ggml_cpu_vec_dot(src0);
     enum ggml_type const vec_dot_type = ggml_cpu_vec_dot_type(src0);
 

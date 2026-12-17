@@ -6212,6 +6212,7 @@ llama_context * llama_init_from_model(llama_model * model, llama_context_params 
 }
 
 // deprecated
+llama_context * llama_new_context_with_model(llama_model * model, llama_context_params params);
 llama_context * llama_new_context_with_model(llama_model * model, llama_context_params params) {
     return llama_init_from_model(model, params);
 }
@@ -6642,6 +6643,14 @@ bool llama_memory_can_shift(llama_memory_t mem) {
 }
 
 // llama state API
+
+size_t llama_get_state_size(llama_context * ctx);
+size_t llama_copy_state_data(llama_context * ctx, uint8_t * dst);
+size_t llama_set_state_data(llama_context * ctx, const uint8_t * src);
+bool llama_load_session_file(llama_context * ctx, const char * path_session, llama_token * tokens_out,
+                             size_t n_token_capacity, size_t * n_token_count_out);
+bool llama_save_session_file(llama_context * ctx, const char * path_session, const llama_token * tokens,
+                             size_t n_token_count);
 
 // deprecated
 size_t llama_get_state_size(llama_context * ctx) {

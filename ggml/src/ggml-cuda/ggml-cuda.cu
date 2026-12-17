@@ -1401,11 +1401,6 @@ static bool ggml_backend_buft_is_cuda(ggml_backend_buffer_type_t buft) {
         buft->iface.get_name == ggml_backend_cuda_phase_arena_buffer_type_get_name;
 }
 
-// plain or tiered buffer type of this device
-static bool ggml_backend_buft_is_cuda_device(ggml_backend_buffer_type_t buft, int device) {
-    return ggml_backend_buft_is_cuda(buft) && ((ggml_backend_cuda_buffer_type_context *) buft->context)->device == device;
-}
-
 static ggml_backend_buffer_t ggml_backend_cuda_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size) {
     ggml_backend_cuda_buffer_type_context * buft_ctx = (ggml_backend_cuda_buffer_type_context *)buft->context;
 
@@ -1497,7 +1492,7 @@ ggml_backend_buffer_type_t ggml_backend_cuda_buffer_type(int device) {
             ggml_backend_cuda_buffer_types[i] = {
                 /* .iface    = */ ggml_backend_cuda_buffer_type_interface,
                 /* .device   = */ ggml_backend_reg_dev_get(ggml_backend_cuda_reg(), i),
-                /* .context  = */ new ggml_backend_cuda_buffer_type_context{i, GGML_CUDA_NAME + std::to_string(i)},
+                /* .context  = */ new ggml_backend_cuda_buffer_type_context{i, GGML_CUDA_NAME + std::to_string(i), 1.0, 1, {}},
             };
         }
         ggml_backend_cuda_buffer_type_initialized = true;
@@ -2012,10 +2007,13 @@ ggml_backend_buffer_type_t ggml_backend_cuda_tier_buffer_type(int device, double
     if (it != cache.end()) {
         return it->second;
     }
-    auto * ctx = new ggml_backend_cuda_buffer_type_context{device, name};
-    ctx->vram_frac = std::max(0.0, std::min(1.0, vram_frac));
-    ctx->n_parts   = std::max(1, n_parts);
-    ctx->group     = group ? group : "";
+    auto * ctx = new ggml_backend_cuda_buffer_type_context{
+        device,
+        name,
+        std::max(0.0, std::min(1.0, vram_frac)),
+        std::max(1, n_parts),
+        group ? group : "",
+    };
     auto * buft = new ggml_backend_buffer_type{
         /* .iface    = */ ggml_backend_cuda_buffer_type_interface,
         /* .device   = */ ggml_backend_reg_dev_get(ggml_backend_cuda_reg(), device),

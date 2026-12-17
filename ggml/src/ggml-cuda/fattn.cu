@@ -2561,16 +2561,6 @@ static __global__ void flash_attn_mask_to_sparse_indices(
 
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
     constexpr int values_per_lane = 8;
-    using lane_mask_t = std::conditional_t<warp_size == 64, uint64_t, uint32_t>;
-    constexpr uint64_t ballot_mask = ~(lane_mask_t)0;
-    const auto popc = [](const lane_mask_t mask) {
-        if constexpr (warp_size == 64) {
-            return __popcll(mask);
-        } else {
-            return __popc(mask);
-        }
-        return 0;
-    };
     const int tid      = threadIdx.x;
     const int warp     = tid / warp_size;
     const int lane     = tid % warp_size;
@@ -3908,9 +3898,6 @@ static void ggml_cuda_flash_attn_ext_pad72(ggml_backend_cuda_context & ctx, ggml
         dst->ne[1], dst->ne[2], dst->nb[1], dst->nb[2], dst->nb[3]);
     CUDA_CHECK(cudaGetLastError());
 }
-
-// ggml-cuda.cu: host-tail staging of tiered buffers (ggml_backend_cuda_tier_buffer_type)
-void * ggml_cuda_tier_stage(int device, const void * ptr, size_t nbytes, cudaStream_t stream);
 
 void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     ggml_cuda_set_device(ctx.device);
